@@ -25,6 +25,8 @@ class FeedFlowBrowserViewController: UIViewController, BLTabBarContentVCProtocol
     private lazy var sequenceProvider = VideoSequenceProvider(seq: [])
     private var lastPlayedItemIdentity: String?
     private var isPresentingFeedFlow = false
+    /// 全屏播放期间确认「不感兴趣」的条目：播放器还在用同一个播放序列，回到本页后再移除
+    private var pendingDislikedIdentityKeys = [String]()
     private var activeReloadToken = ""
     private var lastReloadDate = Date.distantPast
 
@@ -184,6 +186,7 @@ class FeedFlowBrowserViewController: UIViewController, BLTabBarContentVCProtocol
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         isPresentingFeedFlow = false
+        applyPendingDislikedRemovals()
         guard !autoReloadIfNeeded() else { return }
         syncSelectionFromSequenceProvider()
         resumePreviewIfNeeded()
@@ -214,6 +217,7 @@ class FeedFlowBrowserViewController: UIViewController, BLTabBarContentVCProtocol
         items = []
         focusedIndex = 0
         lastPlayedItemIdentity = nil
+        pendingDislikedIdentityKeys = []
         configureSequenceProvider(with: [])
         listTitleLabel.text = dataSource.title
         listCollectionView.reloadData()
@@ -356,6 +360,13 @@ class FeedFlowBrowserViewController: UIViewController, BLTabBarContentVCProtocol
     /// 服务器确认「不感兴趣」后移除卡片。按 identityKey 重新查位置（期间列表可能已刷新或追加），
     /// 同步更新播放序列、焦点下标和预览
     private func removeDislikedItem(identityKey: String) {
+        if isPresentingFeedFlow {
+            // 全屏播放器正在用这个播放序列（可能正播着这一条）：现在移除会让「下一条」跳过一个，等回到本页再移除
+            if !pendingDislikedIdentityKeys.contains(identityKey) {
+                pendingDislikedIdentityKeys.append(identityKey)
+            }
+            return
+        }
         guard let index = items.firstIndex(where: { $0.identityKey == identityKey }) else { return }
         let previousCount = items.count
         items.remove(at: index)
@@ -396,6 +407,13 @@ class FeedFlowBrowserViewController: UIViewController, BLTabBarContentVCProtocol
                                             maxSourcePages: dataSource.trailingMaxSourcePages)
             }
         }
+    }
+
+    private func applyPendingDislikedRemovals() {
+        guard !pendingDislikedIdentityKeys.isEmpty else { return }
+        let keys = pendingDislikedIdentityKeys
+        pendingDislikedIdentityKeys = []
+        keys.forEach { removeDislikedItem(identityKey: $0) }
     }
 
     private func setupUI() {
