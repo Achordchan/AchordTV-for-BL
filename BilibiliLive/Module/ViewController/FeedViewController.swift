@@ -66,6 +66,10 @@ class FeedViewController: StandardVideoCollectionViewController<ApiRequest.FeedR
         collectionVC.displayDatas = collectionVC.displayDatas.filter {
             ($0 as? ApiRequest.FeedResp.Items)?.aid != aid
         }
+        // 移空了：没有 cell 再出现来触发翻页，直接重新加载一批（已在刷新中时基类会忽略这次调用）
+        if collectionVC.displayDatas.isEmpty {
+            reloadData()
+        }
     }
 
     /// 返回列表前过滤已标记的稿件：标记前发出、标记后才返回的刷新或翻页也不会把卡片带回来
