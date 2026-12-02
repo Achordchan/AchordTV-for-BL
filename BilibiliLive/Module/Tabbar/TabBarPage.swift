@@ -11,6 +11,7 @@ enum TabBarPage: String, CaseIterable, Codable {
     case feed
     case hot
     case ranking
+    case pgc
     case follows
     case favorite
     case personal
@@ -34,6 +35,8 @@ enum TabBarPage: String, CaseIterable, Codable {
             return "热门"
         case .ranking:
             return "排行榜"
+        case .pgc:
+            return "影视"
         case .follows:
             return "关注"
         case .favorite:
@@ -69,7 +72,7 @@ enum TabBarPage: String, CaseIterable, Codable {
     }
 
     static var defaultTabBarPages: [TabBarPage] {
-        [.live, .feed, .hot, .ranking, .follows, .favorite, .personal, .search]
+        [.live, .feed, .hot, .ranking, .pgc, .follows, .favorite, .personal, .search]
     }
 
     /// 「关注」页为网格模式时，顶部有 UP 主横排，可以替代「关注UP」，此时不再单独提供这个页面
