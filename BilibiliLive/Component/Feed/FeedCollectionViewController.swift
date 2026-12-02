@@ -184,7 +184,8 @@ class FeedCollectionViewController: UIViewController {
 
     private func makeGridLayoutSection() -> NSCollectionLayoutSection {
         var style = Settings.displayStyle
-        if parent?.parent is PersonalViewController {
+        // 放在「我的」右侧面板里（可能隔着分类页等几层容器）时空间窄，用窄版三列
+        if isInsidePersonalPage {
             style = .sideBar
         }
         if let styleOverride {
@@ -227,6 +228,15 @@ class FeedCollectionViewController: UIViewController {
             section.boundarySupplementaryItems = [titleSupplementary]
         }
         return section
+    }
+
+    private var isInsidePersonalPage: Bool {
+        var ancestor = parent
+        while let vc = ancestor {
+            if vc is PersonalViewController { return true }
+            ancestor = vc.parent
+        }
+        return false
     }
 
     private func makeDataSource() -> UICollectionViewDiffableDataSource<Section, AnyDispplayData> {

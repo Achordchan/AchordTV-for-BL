@@ -51,7 +51,6 @@ class FavoriteVideoContentViewController: StandardVideoCollectionViewController<
     }
 
     override func setupCollectionView() {
-        collectionVC.styleOverride = .sideBar
         super.setupCollectionView()
     }
 
