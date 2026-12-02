@@ -44,6 +44,12 @@ final class LiveAreaRoomListViewController: StandardVideoCollectionViewControlle
         LiveAreaStore.shared.subAreas(of: parentAreaID)
     }
 
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        NotificationCenter.default.addObserver(self, selector: #selector(areasDidUpdate),
+                                               name: LiveAreaStore.didUpdateNotification, object: nil)
+    }
+
     override func setupCollectionView() {
         super.setupCollectionView()
         // 返回条数不足时按条数推断到底，与改版前一致
@@ -77,12 +83,8 @@ final class LiveAreaRoomListViewController: StandardVideoCollectionViewControlle
 
     override func request(page: Int) async throws -> [AreaLiveRoom] {
         let isFirstPage = page == 1
-        if isFirstPage {
-            // 分区树本次启动还没拿到时先拿一次，好列出子分区
-            await LiveAreaStore.shared.load()
-            dropMissingSubArea()
-            filterHeader?.update(chips: filterChips())
-        }
+        // 先记下刷新前的翻页状态并作废在途翻页，再做任何等待：
+        // 否则等分区树期间，旧的翻页请求仍能通过代数检查推进页码
         let previousNextPage = nextPage
         let previousHasMore = hasMore
         let previousAwaiting = awaitingFirstPage
@@ -94,6 +96,14 @@ final class LiveAreaRoomListViewController: StandardVideoCollectionViewControlle
             throw CancellationError()
         }
         let currentGeneration = generation
+        if isFirstPage {
+            // 分区树本次启动还没拿到时先拿一次，好列出子分区
+            await LiveAreaStore.shared.load()
+            // 等待期间改了筛选：这次作废，由合并的重载按新条件再加载
+            guard currentGeneration == generation else { throw CancellationError() }
+            dropMissingSubArea()
+            filterHeader?.update(chips: filterChips())
+        }
         let currentFilter = filter
         let targetPage = isFirstPage ? 1 : nextPage
         do {
@@ -141,6 +151,17 @@ final class LiveAreaRoomListViewController: StandardVideoCollectionViewControlle
     }
 
     // MARK: - 筛选
+
+    /// 分区树更新（可能由别的分区页拉到）：补上或更新子分区标签；当前子分区没了就退回全部并重新加载
+    @objc private func areasDidUpdate() {
+        guard filter.subAreaID != 0, !subAreas.contains(where: { $0.id == filter.subAreaID }) else {
+            filterHeader?.update(chips: filterChips())
+            return
+        }
+        var newFilter = filter
+        newFilter.subAreaID = 0
+        apply(filter: newFilter)
+    }
 
     /// 刷新后的分区树里没有当前子分区了：退回全部，并清掉旧子分区的列表
     private func dropMissingSubArea() {

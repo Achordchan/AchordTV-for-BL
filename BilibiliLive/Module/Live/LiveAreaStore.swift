@@ -22,6 +22,8 @@ struct LiveSubArea: Codable, Equatable {
 @MainActor
 final class LiveAreaStore {
     static let shared = LiveAreaStore()
+    /// 从接口拿到新的分区树后发出（主线程）
+    static let didUpdateNotification = Notification.Name("LiveAreaStore.didUpdate")
 
     /// 接口拿不到、本地也没有缓存时用的父分区（没有子分区）
     static let fallbackAreas: [LiveParentArea] = [
@@ -66,6 +68,7 @@ final class LiveAreaStore {
                     areas = fresh
                     cachedAreas = fresh
                     isFresh = true
+                    NotificationCenter.default.post(name: Self.didUpdateNotification, object: self)
                 }
             } catch {
                 Logger.warn("[live] 分区树获取失败: \(error)")

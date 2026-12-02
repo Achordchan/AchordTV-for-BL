@@ -22,20 +22,26 @@ class LiveViewController: CategoryViewController {
     override func viewDidLoad() {
         categories = makeCategories(areas: LiveAreaStore.shared.areas)
         super.viewDidLoad()
-        Task { [weak self] in
+        // 分区树不论由谁拉到（本页或某个分区页的重试），都在这里刷新分类条
+        NotificationCenter.default.addObserver(self, selector: #selector(areasDidUpdate),
+                                               name: LiveAreaStore.didUpdateNotification, object: nil)
+        applyAreas(LiveAreaStore.shared.areas)
+        Task {
             await LiveAreaStore.shared.load()
-            self?.applyAreas(LiveAreaStore.shared.areas)
         }
     }
 
     override func reloadData() {
         super.reloadData()
-        // 分区树之前没拿到时再试一次
+        // 分区树之前没拿到时再试一次，拿到后经通知刷新分类条
         guard !LiveAreaStore.shared.isFresh else { return }
-        Task { [weak self] in
+        Task {
             await LiveAreaStore.shared.load()
-            self?.applyAreas(LiveAreaStore.shared.areas)
         }
+    }
+
+    @objc private func areasDidUpdate() {
+        applyAreas(LiveAreaStore.shared.areas)
     }
 
     private func applyAreas(_ areas: [LiveParentArea]) {
