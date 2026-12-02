@@ -31,6 +31,8 @@ class CategoryViewController: UIViewController, BLTabBarContentVCProtocol {
     private let barFocusGuide = UIFocusGuide()
     /// 从外面进入分类条时，把焦点改落到当前分类上
     private var redirectFocusToSelected = false
+    /// 焦点在分类条里时收到的新分类，等焦点离开分类条再换上
+    private var pendingCategories: [CategoryDisplayModel]?
 
     private static let barHeight: CGFloat = 96
     private static let chipHeight: CGFloat = 60
@@ -106,6 +108,40 @@ class CategoryViewController: UIViewController, BLTabBarContentVCProtocol {
 
     func reloadData() {
         (currentViewController as? BLTabBarContentVCProtocol)?.reloadData()
+    }
+
+    /// 页面加载后替换分类（如直播分区树从接口拿到后）。当前打开的内容页保持选中、不重建，
+    /// 新列表里没有它时把它留在原位置。焦点在分类条里时先记下，等焦点离开分类条再换，
+    /// 避免刷新分类条时焦点跳到别的标签上。
+    func updateCategories(_ newCategories: [CategoryDisplayModel]) {
+        guard let typeCollectionView else {
+            categories = newCategories
+            if isViewLoaded, !newCategories.isEmpty {
+                initTypeCollectionView()
+            }
+            return
+        }
+        if barHasFocus {
+            pendingCategories = newCategories
+            return
+        }
+        pendingCategories = nil
+        var updated = newCategories
+        var newIndex = 0
+        if categories.indices.contains(selectedIndex) {
+            let current = categories[selectedIndex]
+            if let index = updated.firstIndex(where: { $0.contentVC === current.contentVC }) {
+                newIndex = index
+            } else {
+                // 正在看的分类不在新列表里：留在原位置，不把当前页面换掉
+                newIndex = min(selectedIndex, updated.count)
+                updated.insert(current, at: newIndex)
+            }
+        }
+        guard updated.indices.contains(newIndex) else { return }
+        categories = updated
+        selectedIndex = newIndex
+        typeCollectionView.reloadData()
     }
 
     // MARK: - Private
@@ -189,10 +225,18 @@ extension CategoryViewController: UICollectionViewDelegateFlowLayout {
             barHasFocus = focusInBar
             // 焦点在分类条里时关掉引导，否则左右移动会被拉回当前分类
             barFocusGuide.isEnabled = !focusInBar
+            if !focusInBar, pendingCategories != nil {
+                // 焦点在这次更新结束后才真正离开，等下一轮再刷新分类条
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, !self.barHasFocus, let pending = self.pendingCategories else { return }
+                    self.updateCategories(pending)
+                }
+            }
         }
 
         guard Settings.sideMenuAutoSelectChange,
               let nextFocusedIndexPath = context.nextFocusedIndexPath,
+              categories.indices.contains(nextFocusedIndexPath.item),
               nextFocusedIndexPath.item != selectedIndex,
               categories[nextFocusedIndexPath.item].autoSelect != false
         else { return }
