@@ -27,7 +27,8 @@ private extension ApiRequest.FeedResp.Items {
                             durationText: cover_right_text ?? TimeInterval(durationValue).timeString(),
                             viewCountText: cover_left_text_1 ?? "",
                             danmakuCountText: cover_left_text_2 ?? "",
-                            reasonText: top_rcmd_reason ?? bottom_rcmd_reason)
+                            reasonText: top_rcmd_reason ?? bottom_rcmd_reason,
+                            feedDislike: dislikeInfo)
     }
 }
 

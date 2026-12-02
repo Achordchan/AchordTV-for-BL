@@ -52,7 +52,10 @@ class StandardVideoCollectionViewController<T: PlayableData>: UIViewController, 
             collectionVC.didLongPress = {
                 [weak self] record in
                 guard let self, let record = record as? T else { return }
-                VideoQuickActionMenu.shared.present(aid: record.aid, title: record.title, from: self)
+                VideoQuickActionMenu.shared.present(aid: record.aid,
+                                                    title: record.title,
+                                                    from: self,
+                                                    feedDislike: self.feedDislikeContext(for: record))
             }
         }
     }
@@ -61,9 +64,14 @@ class StandardVideoCollectionViewController<T: PlayableData>: UIViewController, 
         return true
     }
 
-    /// 长按视频时是否弹出视频快捷操作菜单（加入稍后再看 / 收藏视频 / 不感兴趣）
+    /// 长按视频时是否弹出视频快捷操作菜单（加入稍后再看 / 收藏视频，推荐流另有不感兴趣）
     func supportVideoQuickActions() -> Bool {
         return false
+    }
+
+    /// 推荐流覆写：返回这张卡片的「不感兴趣」上下文。默认 nil，菜单不显示「不感兴趣」
+    func feedDislikeContext(for record: T) -> FeedDislikeContext? {
+        return nil
     }
 
     func request(page: Int) async throws -> [T] {
