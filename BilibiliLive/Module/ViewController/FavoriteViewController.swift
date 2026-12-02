@@ -71,7 +71,7 @@ class FavoriteVideoContentViewController: StandardVideoCollectionViewController<
     private var order = FavoriteVideoContentViewController.orders[0].value
     /// 下一次翻页要请求的页码（自己维护，不依赖基类页码，刷新失败时可以原样恢复）
     private var nextPage = 1
-    /// 刚完成的请求之后是否还有更多，供 `hasMoreAfterRequest()` 读取；nil 表示由列表按条数推断
+    /// 刚完成的请求之后是否还有更多，供 `hasMoreAfterRequest()` 读取
     private var hasMore: Bool?
     /// 合集已加载的条数（含解析失败被跳过的），与 media_count 比较判断是否到底
     private var loadedCount = 0
@@ -167,7 +167,8 @@ class FavoriteVideoContentViewController: StandardVideoCollectionViewController<
                 let res = try await WebRequest.requestFavResources(mediaId: info.id, page: targetPage, order: currentOrder)
                 guard currentGeneration == generation else { throw CancellationError() }
                 items = res.medias
-                newHasMore = res.hasMore
+                // has_more 缺失时按接口返回的原始条数判断：解析失败被跳过的条目不能让列表误判到底
+                newHasMore = res.hasMore ?? (res.rawCount > 0)
                 newLoadedCount = 0
             } else {
                 let res = try await WebRequest.requestFavSeason(seasonId: info.id, page: targetPage)
@@ -179,7 +180,8 @@ class FavoriteVideoContentViewController: StandardVideoCollectionViewController<
                 } else if let mediaCount = res.mediaCount {
                     newHasMore = newLoadedCount < mediaCount
                 } else {
-                    newHasMore = nil
+                    // 不知道总数：按原始条数翻到空页为止，不交给列表按解析成功的条数推断
+                    newHasMore = true
                 }
             }
             // 以下到返回之间没有 await：基类紧接着读 hasMoreAfterRequest()，不会被别的请求改掉

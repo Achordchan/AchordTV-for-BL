@@ -354,14 +354,15 @@ extension WebRequest {
                                                                      ("view", "最多播放"),
                                                                      ("pubtime", "最近投稿")]
 
-    /// 收藏夹（自建或订阅的他人收藏夹）的一页内容。`hasMore` 为接口返回的 has_more，缺失时为 nil。
-    static func requestFavResources(mediaId: Int, page: Int, order: String) async throws -> (medias: [FavData], hasMore: Bool?) {
+    /// 收藏夹（自建或订阅的他人收藏夹）的一页内容。`hasMore` 为接口返回的 has_more，缺失时为 nil；
+    /// `rawCount` 为本页接口返回的条数（含解析失败被跳过的），has_more 缺失时用于判断是否到底。
+    static func requestFavResources(mediaId: Int, page: Int, order: String) async throws -> (medias: [FavData], rawCount: Int, hasMore: Bool?) {
         struct Resp: Decodable {
             let medias: LossyDecodableList<FavData>?
             let has_more: Bool?
         }
         let res: Resp = try await request(method: .get, url: EndPoint.fav, parameters: ["media_id": mediaId, "ps": 20, "pn": page, "order": order, "platform": "web"])
-        return (res.medias?.items ?? [], res.has_more)
+        return (res.medias?.items ?? [], res.medias?.rawCount ?? 0, res.has_more)
     }
 
     /// 订阅列表（他人收藏夹与合集）。按 has_more 一直翻到底；第一页失败时抛出，
