@@ -17,8 +17,13 @@ final class VideoQuickActionMenu {
     /// 本次运行中通过快捷菜单成功加入稍后再看的视频
     private var addedToViewAids = Set<Int>()
     private var inFlightAids = Set<Int>()
-    /// 正在提交「不感兴趣」的稿件，防止重复提交
-    private var inFlightDislikeAids = Set<Int>()
+    /// 正在提交「不感兴趣」的（账号, 稿件），防止同一账号重复提交；不同账号互不影响
+    private struct DislikeKey: Hashable {
+        let mid: Int
+        let aid: Int
+    }
+
+    private var inFlightDislikes = Set<DislikeKey>()
 
     private init() {}
 
@@ -137,7 +142,6 @@ final class VideoQuickActionMenu {
     private static let genericDislikeReasonID = 1
 
     private func submitDislike(aid: Int, context: FeedDislikeContext, reasonID: Int?, feedbackID: Int?, presenter: UIViewController?) {
-        guard !inFlightDislikeAids.contains(aid) else { return }
         // 提交时的账号：请求在途时切换了账号，结果只记到提交它的账号上
         guard let account = AccountManager.shared.activeAccount else {
             showError(title: "提交不感兴趣失败", error: RequestError.statusFail(code: -101, message: "请先登录"), presenter: presenter)
@@ -145,7 +149,9 @@ final class VideoQuickActionMenu {
         }
         let mid = account.profile.mid
         let accessKey = account.token.accessToken
-        inFlightDislikeAids.insert(aid)
+        let key = DislikeKey(mid: mid, aid: aid)
+        guard !inFlightDislikes.contains(key) else { return }
+        inFlightDislikes.insert(key)
         let info = context.info
         Task { [weak self, weak presenter] in
             do {
@@ -154,14 +160,14 @@ final class VideoQuickActionMenu {
                                                         reasonID: reasonID,
                                                         feedbackID: feedbackID,
                                                         accessKey: accessKey)
-                self?.inFlightDislikeAids.remove(aid)
+                self?.inFlightDislikes.remove(key)
                 // 先记下再移除，列表过滤迟到结果时就能看到这条
                 FeedDislikeStore.shared.markDisliked(aid: aid, mid: mid)
                 // 期间已切换账号：当前列表属于另一个账号，不动它
                 guard FeedDislikeStore.activeMid == mid else { return }
                 context.onDisliked()
             } catch let err {
-                self?.inFlightDislikeAids.remove(aid)
+                self?.inFlightDislikes.remove(key)
                 self?.showError(title: "提交不感兴趣失败", error: err, presenter: presenter)
             }
         }
