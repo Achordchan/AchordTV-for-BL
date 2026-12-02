@@ -9,14 +9,30 @@ import Foundation
 import UIKit
 
 struct RankCategoryInfo {
-    let title: String
-    let rid: Int
-    var isSeason = false
+    /// PGC 榜单的接口。网页端与 PiliPlus 都是：番剧走 pgc/web/rank/list（数据在 `result`），
+    /// 国创、电影、电视剧、纪录片、综艺走 pgc/season/rank/web/list（数据在 `data`）
+    enum PgcRankAPI {
+        case web
+        case season
+    }
 
+    let title: String
+    /// 视频榜为分区 rid，PGC 榜为 season_type
+    let rid: Int
+    var pgcAPI: PgcRankAPI? = nil
+
+    var isSeason: Bool { pgcAPI != nil }
+
+    // 「生活」旧主分区 rid 160 已从新版分区（10xx）里拆成生活兴趣 / 生活经验等，网页端与 PiliPlus 的排行榜都已不再提供，故移除
     static let all = [RankCategoryInfo(title: "全站", rid: 0),
                       RankCategoryInfo(title: "动画", rid: 1005),
-                      RankCategoryInfo(title: "番剧", rid: 1, isSeason: true),
-                      RankCategoryInfo(title: "国创", rid: 4, isSeason: true),
+                      RankCategoryInfo(title: "番剧", rid: 1, pgcAPI: .web),
+                      // 国创沿用原来的 pgc/web 接口；网页端已改走 season 接口，待设备上确认后再决定是否切换
+                      RankCategoryInfo(title: "国创", rid: 4, pgcAPI: .web),
+                      RankCategoryInfo(title: "电影", rid: 2, pgcAPI: .season),
+                      RankCategoryInfo(title: "电视剧", rid: 5, pgcAPI: .season),
+                      RankCategoryInfo(title: "纪录片", rid: 3, pgcAPI: .season),
+                      RankCategoryInfo(title: "综艺", rid: 7, pgcAPI: .season),
                       RankCategoryInfo(title: "音乐", rid: 1003),
                       RankCategoryInfo(title: "舞蹈", rid: 1004),
                       RankCategoryInfo(title: "游戏", rid: 1008),
@@ -24,7 +40,6 @@ struct RankCategoryInfo {
                       RankCategoryInfo(title: "科技", rid: 1012),
                       RankCategoryInfo(title: "运动", rid: 1018),
                       RankCategoryInfo(title: "汽车", rid: 1013),
-                      RankCategoryInfo(title: "生活", rid: 160),
                       RankCategoryInfo(title: "美食", rid: 1020),
                       RankCategoryInfo(title: "动物", rid: 1024),
                       RankCategoryInfo(title: "鬼畜", rid: 1007),
@@ -98,7 +113,7 @@ class RankingSeasonContentViewController: StandardVideoCollectionViewController<
     }
 
     override func request(page: Int) async throws -> [Season] {
-        return try await WebRequest.requestSeasonRank(for: info.rid)
+        return try await WebRequest.requestSeasonRank(for: info.rid, api: info.pgcAPI ?? .web)
     }
 
     override func goDetail(with record: Season) {
@@ -125,26 +140,43 @@ extension WebRequest {
         return resp.list
     }
 
-    static func requestSeasonRank(for category: Int) async throws -> [Season] {
-        struct Resp: Codable {
-            let list: [Season]
+    static func requestSeasonRank(for seasonType: Int, api: RankCategoryInfo.PgcRankAPI) async throws -> [Season] {
+        struct Resp: Decodable {
+            let list: [LossySeason]
         }
-        let res: Resp = try await request(url: "https://api.bilibili.com/pgc/web/rank/list", parameters: ["day": 3, "season_type": category], dataObj: "result")
-        return res.list
+        /// 单条解析失败只跳过这一条，不让整个榜单失败
+        struct LossySeason: Decodable {
+            let value: Season?
+
+            init(from decoder: Decoder) throws {
+                value = try? Season(from: decoder)
+            }
+        }
+        let url: String
+        let dataObj: String
+        switch api {
+        case .web:
+            url = "https://api.bilibili.com/pgc/web/rank/list"
+            dataObj = "result"
+        case .season:
+            url = "https://api.bilibili.com/pgc/season/rank/web/list"
+            dataObj = "data"
+        }
+        let res: Resp = try await request(url: url, parameters: ["day": 3, "season_type": seasonType], dataObj: dataObj)
+        return res.list.compactMap(\.value)
     }
 }
 
 struct Season: Codable, DisplayData {
     struct NewEP: Codable, Hashable {
-        let cover: String
-        let index_show: String
+        let index_show: String?
     }
 
-    var ownerName: String { new_ep.index_show }
+    var ownerName: String { new_ep?.index_show ?? "" }
     var pic: URL? { cover }
 
     let title: String
-    let cover: URL
+    let cover: URL?
     let season_id: Int
-    let new_ep: NewEP
+    let new_ep: NewEP?
 }

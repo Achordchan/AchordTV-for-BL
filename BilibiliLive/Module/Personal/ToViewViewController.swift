@@ -124,19 +124,14 @@ struct ToViewData: PlayableData, Codable {
     let owner: VideoOwner
     let pic: URL?
     let pubdate: Int
+    /// 稿件总时长（秒，所有分P合计）
     let duration: Int
+    /// 观看进度（秒）；-1 表示已看完，0 表示还没看
+    let progress: Int?
     let stat: Stat?
 
     var durationString: String {
-        let formatter = DateComponentsFormatter()
-        if duration >= 3600 {
-            formatter.allowedUnits = [.hour, .minute, .second]
-        } else {
-            formatter.allowedUnits = [.minute, .second]
-        }
-        formatter.zeroFormattingBehavior = .pad
-        formatter.unitsStyle = .positional
-        return formatter.string(from: TimeInterval(duration)) ?? ""
+        TimeInterval(duration).timeString()
     }
 
     struct Stat: Codable, Hashable {
@@ -166,8 +161,16 @@ struct ToViewData: PlayableData, Codable {
             leftItems.append(DisplayOverlay.DisplayOverlayItem(icon: "play.rectangle", text: stat.view == 0 ? "-" : stat.view.numberString()))
             leftItems.append(DisplayOverlay.DisplayOverlayItem(icon: "list.bullet.rectangle", text: stat.danmaku == 0 ? "-" : stat.danmaku.numberString()))
         }
-        rightItems.append(DisplayOverlay.DisplayOverlayItem(icon: nil, text: durationString))
+        rightItems.append(DisplayOverlay.DisplayOverlayItem(icon: nil, text: progressText ?? durationString))
         return DisplayOverlay(leftItems: leftItems, rightItems: rightItems)
+    }
+
+    /// 看过的显示「已看完」或「12:30/24:00」；没看过（0 或缺失）返回 nil，只显示时长
+    private var progressText: String? {
+        guard let progress, progress != 0 else { return nil }
+        if progress < 0 { return "已看完" }
+        guard duration > 0 else { return nil }
+        return "\(TimeInterval(min(progress, duration)).timeString())/\(TimeInterval(duration).timeString())"
     }
 }
 
