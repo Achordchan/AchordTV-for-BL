@@ -124,19 +124,24 @@ struct ToViewData: PlayableData, Codable {
     let owner: VideoOwner
     let pic: URL?
     let pubdate: Int
+    /// 稿件总时长（秒，所有分P合计）
     let duration: Int
+    /// 观看进度（秒），是在「当前分P」里的位置；-1 表示已看完，0 表示还没看
+    let progress: Int?
+    /// 分P总数
+    let videos: Int?
+    /// 当前看到的分P（progress 所在的那一P）
+    let page: Page?
     let stat: Stat?
 
+    struct Page: Codable, Hashable {
+        let page: Int?
+        /// 这一P的时长（秒）
+        let duration: Int?
+    }
+
     var durationString: String {
-        let formatter = DateComponentsFormatter()
-        if duration >= 3600 {
-            formatter.allowedUnits = [.hour, .minute, .second]
-        } else {
-            formatter.allowedUnits = [.minute, .second]
-        }
-        formatter.zeroFormattingBehavior = .pad
-        formatter.unitsStyle = .positional
-        return formatter.string(from: TimeInterval(duration)) ?? ""
+        TimeInterval(duration).timeString()
     }
 
     struct Stat: Codable, Hashable {
@@ -166,8 +171,24 @@ struct ToViewData: PlayableData, Codable {
             leftItems.append(DisplayOverlay.DisplayOverlayItem(icon: "play.rectangle", text: stat.view == 0 ? "-" : stat.view.numberString()))
             leftItems.append(DisplayOverlay.DisplayOverlayItem(icon: "list.bullet.rectangle", text: stat.danmaku == 0 ? "-" : stat.danmaku.numberString()))
         }
-        rightItems.append(DisplayOverlay.DisplayOverlayItem(icon: nil, text: durationString))
+        rightItems.append(DisplayOverlay.DisplayOverlayItem(icon: nil, text: progressText ?? durationString))
         return DisplayOverlay(leftItems: leftItems, rightItems: rightItems)
+    }
+
+    /// 看过的显示「已看完」或「12:30/24:00」，多P视频是当前这一P的进度，前面加「P3」；
+    /// 没看过（0 或缺失）、或拿不到对应时长时返回 nil，只显示总时长
+    private var progressText: String? {
+        guard let progress, progress != 0 else { return nil }
+        if progress < 0 { return "已看完" }
+        let isMultiPart = (videos ?? 1) > 1
+        // progress 是当前分P里的位置，要和这一P的时长比，不能和所有分P的总时长比
+        let partDuration = isMultiPart ? (page?.duration ?? 0) : duration
+        guard partDuration > 0 else { return nil }
+        let text = "\(TimeInterval(min(progress, partDuration)).timeString())/\(TimeInterval(partDuration).timeString())"
+        if isMultiPart, let index = page?.page {
+            return "P\(index) \(text)"
+        }
+        return text
     }
 }
 
