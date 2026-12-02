@@ -207,6 +207,9 @@ final class LiveAreaRoomListViewController: StandardVideoCollectionViewControlle
             }
         case .reset:
             apply(filter: Filter())
+        case .search:
+            // 本页不显示搜索标签
+            break
         }
     }
 

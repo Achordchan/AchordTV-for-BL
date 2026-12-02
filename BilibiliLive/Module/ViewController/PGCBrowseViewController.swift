@@ -208,6 +208,9 @@ class PGCIndexContentViewController: StandardVideoCollectionViewController<PGCIn
             presentPicker(title: group.name, field: field, options: options)
         case .reset:
             apply(choices: defaultChoices)
+        case .search:
+            // 本页不显示搜索标签
+            break
         }
     }
 

@@ -206,6 +206,9 @@ final class SearchVideoListViewController: SearchTypeListViewController<SearchRe
             order = Self.orders[0].value
             duration = Self.durations[0].value
             filtersDidChange()
+        case .search:
+            // 本页不显示搜索标签
+            break
         }
     }
 

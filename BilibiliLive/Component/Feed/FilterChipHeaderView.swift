@@ -6,13 +6,15 @@
 import SnapKit
 import UIKit
 
-/// 列表上方的一行筛选标签：排序、各筛选分组、重置。已改过的标签高亮。
-/// 用于影视片库、搜索结果等页面，作为 FeedCollectionViewController 的自定义 header。
+/// 列表上方的一行筛选标签：排序、各筛选分组、搜索、重置。已改过的标签高亮。
+/// 用于影视片库、搜索结果、收藏夹等页面，作为 FeedCollectionViewController 的自定义 header。
 final class FilterChipHeaderView: UICollectionReusableView {
     struct Chip {
         enum Kind {
             case order
             case filter(field: String)
+            /// 弹出文本输入，不是下拉选择，标题不带「▾」
+            case search
             case reset
         }
 
@@ -71,7 +73,7 @@ final class FilterChipHeaderView: UICollectionReusableView {
 
     private static func displayTitle(of chip: Chip) -> String {
         switch chip.kind {
-        case .reset:
+        case .search, .reset:
             return chip.title
         case .order, .filter:
             return chip.title + " ▾"
