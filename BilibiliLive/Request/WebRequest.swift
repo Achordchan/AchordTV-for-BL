@@ -349,29 +349,73 @@ extension WebRequest {
         }
     }
 
-    static func requestFavVideos(mid: String, page: Int) async throws -> [FavData] {
-        struct Resp: Codable {
-            let medias: [FavData]?
+    /// 收藏夹内容的排序：最近收藏 / 最多播放 / 最近投稿（x/v3/fav/resource/list 的 order 参数）
+    static let favResourceOrders: [(value: String, name: String)] = [("mtime", "最近收藏"),
+                                                                     ("view", "最多播放"),
+                                                                     ("pubtime", "最近投稿")]
+
+    /// 收藏夹（自建或订阅的他人收藏夹）的一页内容。`hasMore` 为接口返回的 has_more，缺失时为 nil。
+    static func requestFavResources(mediaId: Int, page: Int, order: String) async throws -> (medias: [FavData], hasMore: Bool?) {
+        struct Resp: Decodable {
+            let medias: LossyDecodableList<FavData>?
+            let has_more: Bool?
         }
-        let res: Resp = try await request(method: .get, url: EndPoint.fav, parameters: ["media_id": mid, "ps": "20", "pn": page, "platform": "web"])
-        return res.medias ?? []
+        let res: Resp = try await request(method: .get, url: EndPoint.fav, parameters: ["media_id": mediaId, "ps": 20, "pn": page, "order": order, "platform": "web"])
+        return (res.medias?.items ?? [], res.has_more)
     }
 
-    static func requestFavFolderCollectedList() async throws -> [FavListData] {
-        guard let mid = ApiRequest.getToken()?.mid else { return [] }
-        struct Resp: Codable {
-            let list: [FavListData]
+    /// 订阅列表（他人收藏夹与合集）。按 has_more 一直翻到底；第一页失败时抛出，
+    /// 之后某页失败或超过页数上限时返回已拉到的部分，`complete` 为 false。
+    static func requestFavFolderCollectedList() async throws -> (list: [FavListData], complete: Bool) {
+        guard let mid = ApiRequest.getToken()?.mid else { return ([], true) }
+        struct Resp: Decodable {
+            let count: Int?
+            let list: [FavListData]?
+            let has_more: Bool?
         }
-        let res: Resp = try await request(method: .get, url: EndPoint.favFolderCollectedList, parameters: ["up_mid": mid, "pn": 1, "ps": 100, "platform": "web"])
-        return res.list
+        let pageSize = 20
+        let maxPages = 100
+        var result = [FavListData]()
+        for page in 1...maxPages {
+            let res: Resp
+            do {
+                res = try await request(method: .get, url: EndPoint.favFolderCollectedList, parameters: ["up_mid": mid, "pn": page, "ps": pageSize, "platform": "web"])
+            } catch {
+                if page == 1 { throw error }
+                Logger.warn("[Favorite] collected list page \(page) failed: \(error)")
+                return (result, false)
+            }
+            let list = res.list ?? []
+            result.append(contentsOf: list)
+            let reachedEnd: Bool
+            if let hasMore = res.has_more {
+                reachedEnd = !hasMore
+            } else if let count = res.count {
+                reachedEnd = list.isEmpty || result.count >= count
+            } else {
+                // 不知道总数：ps 可能被服务端截断，不能按条数不足判断到底，翻到空页为止
+                reachedEnd = list.isEmpty
+            }
+            if reachedEnd { return (result, true) }
+            // has_more 为 true 却返回空页：不再空转到上限
+            if list.isEmpty { return (result, false) }
+        }
+        return (result, false)
     }
 
-    static func requestFavSeason(seasonId: String, page: Int) async throws -> [FavData] {
-        struct Resp: Codable {
-            let medias: [FavData]?
+    /// 订阅的合集的一页内容。`mediaCount` 为合集总条数（info.media_count），缺失时为 nil；
+    /// `rawCount` 为本页接口返回的条数（含解析失败被跳过的），用于判断是否到底。
+    static func requestFavSeason(seasonId: Int, page: Int) async throws -> (medias: [FavData], rawCount: Int, mediaCount: Int?) {
+        struct Resp: Decodable {
+            struct Info: Decodable {
+                let media_count: Int?
+            }
+
+            let info: Info?
+            let medias: LossyDecodableList<FavData>?
         }
-        let res: Resp = try await request(method: .get, url: EndPoint.favSeason, parameters: ["season_id": seasonId, "ps": "20", "pn": page, "platform": "web"])
-        return res.medias ?? []
+        let res: Resp = try await request(method: .get, url: EndPoint.favSeason, parameters: ["season_id": seasonId, "ps": 20, "pn": page, "platform": "web"])
+        return (res.medias?.items ?? [], res.medias?.rawCount ?? 0, res.info?.media_count)
     }
 
     static func reportWatchHistory(aid: Int, cid: Int, currentTime: Int, epid: Int? = nil, seasonId: Int? = nil, subType: Int? = nil) {
@@ -684,6 +728,27 @@ extension WebRequest.UpSpaceInfo: AvatarProviding {
     var avatar: URL? { face }
 }
 
+/// 逐条解析的数组：单条解析失败只跳过这一条，不影响同页其他条目。
+/// `rawCount` 为接口返回的条数（含被跳过的），用于判断是否到底。
+struct LossyDecodableList<Element: Decodable>: Decodable {
+    let items: [Element]
+    let rawCount: Int
+
+    private struct Lossy: Decodable {
+        let value: Element?
+
+        init(from decoder: any Swift.Decoder) throws {
+            value = try? Element(from: decoder)
+        }
+    }
+
+    init(from decoder: any Swift.Decoder) throws {
+        let all = try [Lossy](from: decoder)
+        items = all.compactMap { $0.value }
+        rawCount = all.count
+    }
+}
+
 struct FavData: PlayableData, Codable {
     var cover: String
     var upper: VideoOwner
@@ -735,14 +800,25 @@ class FavListData: Codable, Hashable {
     let title: String
     let id: Int
     var mid: Int?
+    /// 订阅列表里的类型：11 为他人收藏夹，21 为合集；自建收藏夹列表不返回
+    var type: Int?
+    /// 订阅列表里的状态：1 为已失效；自建收藏夹列表不返回
+    var state: Int?
     var currentPage = 1
     var end = false
     var loading = false
     // 收藏夹是否为用户自己创建
     var createBySelf = false
     enum CodingKeys: String, CodingKey {
-        case title, id, mid
+        case title, id, mid, type, state
     }
+
+    /// 内容走收藏夹接口（x/v3/fav/resource/list，media_id）：自建收藏夹与订阅的他人收藏夹。
+    /// 其余订阅（合集）走 x/space/fav/season/list。
+    var isFolder: Bool { createBySelf || type == 11 }
+
+    /// 订阅已失效（收藏夹被删除或设为私密等）
+    var isInvalid: Bool { !createBySelf && state == 1 }
 
     static func == (lhs: FavListData, rhs: FavListData) -> Bool {
         return lhs.id == rhs.id
