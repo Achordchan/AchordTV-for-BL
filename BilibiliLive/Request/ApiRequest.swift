@@ -503,19 +503,17 @@ enum ApiRequest {
     }
 
     /// 推荐流「不感兴趣」：GET app.bilibili.com/x/feed/dislike，带 access_key 与 app 签名。
-    /// reasonID（不感兴趣原因）与 feedbackID（反馈原因）只传一个。成功时只看 code，不解析 data
-    static func requestFeedDislike(goto: String, id: Int, reasonID: Int?, feedbackID: Int?) async throws {
-        guard getToken() != nil else {
-            throw RequestError.statusFail(code: -101, message: "请先登录")
-        }
-        var parameters: Parameters = ["goto": goto, "id": id]
+    /// reasonID（不感兴趣原因）与 feedbackID（反馈原因）只传一个。成功时只看 code，不解析 data。
+    /// accessKey 由调用方传入提交时账号的 token，请求发出前切换账号也不会记到另一个账号上
+    static func requestFeedDislike(goto: String, id: Int, reasonID: Int?, feedbackID: Int?, accessKey: String) async throws {
+        var parameters: Parameters = ["goto": goto, "id": id, "access_key": accessKey]
         if let reasonID {
             parameters["reason_id"] = reasonID
         } else if let feedbackID {
             parameters["feedback_id"] = feedbackID
         }
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            requestJSON(EndPoint.feedDislike, parameters: parameters) { result in
+            requestJSON(EndPoint.feedDislike, parameters: parameters, auth: false) { result in
                 switch result {
                 case .success:
                     continuation.resume()

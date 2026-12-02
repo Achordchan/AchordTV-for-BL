@@ -138,14 +138,27 @@ final class VideoQuickActionMenu {
 
     private func submitDislike(aid: Int, context: FeedDislikeContext, reasonID: Int?, feedbackID: Int?, presenter: UIViewController?) {
         guard !inFlightDislikeAids.contains(aid) else { return }
+        // 提交时的账号：请求在途时切换了账号，结果只记到提交它的账号上
+        guard let account = AccountManager.shared.activeAccount else {
+            showError(title: "提交不感兴趣失败", error: RequestError.statusFail(code: -101, message: "请先登录"), presenter: presenter)
+            return
+        }
+        let mid = account.profile.mid
+        let accessKey = account.token.accessToken
         inFlightDislikeAids.insert(aid)
         let info = context.info
         Task { [weak self, weak presenter] in
             do {
-                try await ApiRequest.requestFeedDislike(goto: info.goto, id: info.id, reasonID: reasonID, feedbackID: feedbackID)
+                try await ApiRequest.requestFeedDislike(goto: info.goto,
+                                                        id: info.id,
+                                                        reasonID: reasonID,
+                                                        feedbackID: feedbackID,
+                                                        accessKey: accessKey)
                 self?.inFlightDislikeAids.remove(aid)
                 // 先记下再移除，列表过滤迟到结果时就能看到这条
-                FeedDislikeStore.shared.markDisliked(aid: aid)
+                FeedDislikeStore.shared.markDisliked(aid: aid, mid: mid)
+                // 期间已切换账号：当前列表属于另一个账号，不动它
+                guard FeedDislikeStore.activeMid == mid else { return }
                 context.onDisliked()
             } catch let err {
                 self?.inFlightDislikeAids.remove(aid)

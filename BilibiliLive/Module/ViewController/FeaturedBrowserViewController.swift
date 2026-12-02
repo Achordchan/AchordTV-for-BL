@@ -93,7 +93,7 @@ final class FeaturedFeedFlowDataSource: FeedFlowDataSource {
             nextSourceIdx = pageLastIdx
             loadedItems.append(contentsOf: sourceItems
                 .compactMap { $0.toFeaturedFeedFlowItem(durationLimit: requestDurationLimit) }
-                .filter { seenKeys.insert($0.identityKey).inserted })
+                .filter { !FeedDislikeStore.shared.contains(aid: $0.aid) && seenKeys.insert($0.identityKey).inserted })
             if nextSourceIdx == requestedSourceIdx {
                 reachedEnd = true
                 break
@@ -129,7 +129,8 @@ final class FeaturedFeedFlowDataSource: FeedFlowDataSource {
             nextSourceIdx = pageLastIdx
             accepted.append(contentsOf: sourceItems
                 .compactMap { $0.toFeaturedFeedFlowItem(durationLimit: requestDurationLimit) }
-                .filter { seenKeys.insert($0.identityKey).inserted })
+                // 已标记不感兴趣的在这里就跳过：整批都被过滤时，循环会继续往后拉页（有页数上限）
+                .filter { !FeedDislikeStore.shared.contains(aid: $0.aid) && seenKeys.insert($0.identityKey).inserted })
             if nextSourceIdx == requestedSourceIdx {
                 reachedEnd = true
                 break
