@@ -210,20 +210,6 @@ final class LiveAreaRoomListViewController: StandardVideoCollectionViewControlle
         }
     }
 
-    /// 弹出单选列表，当前项打勾
-    private func presentPicker(title: String, options: [(value: String, name: String)], current: String, onPick: @escaping (String) -> Void) {
-        let alert = UIAlertController(title: title, message: nil, preferredStyle: .actionSheet)
-        for option in options {
-            let isCurrent = option.value == current
-            alert.addAction(UIAlertAction(title: isCurrent ? "✓ \(option.name)" : option.name, style: .default) { _ in
-                guard !isCurrent else { return }
-                onPick(option.value)
-            })
-        }
-        alert.addAction(UIAlertAction(title: nil, style: .cancel))
-        present(alert, animated: true)
-    }
-
     private func apply(filter newFilter: Filter) {
         guard newFilter != filter else { return }
         filter = newFilter
