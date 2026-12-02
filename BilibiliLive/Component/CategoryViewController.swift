@@ -158,9 +158,13 @@ extension CategoryViewController: UICollectionViewDelegateFlowLayout {
     }
 
     func collectionView(_ collectionView: UICollectionView, shouldUpdateFocusIn context: UICollectionViewFocusUpdateContext) -> Bool {
-        // 从内容区或导航栏进入分类条、落点又不是当前分类：拦下这次移动，改为聚焦当前分类
+        // 从内容区进入分类条、落点又不是当前分类：拦下这次移动，改为聚焦当前分类。
+        // 只处理来自本页内部的焦点：`setNeedsFocusUpdate()` 只在本页包含当前焦点时生效，
+        // 从导航栏下来时焦点在本页之外，拦下后无法改道，会卡在导航栏，所以照常放行。
         guard !redirectFocusToSelected,
               context.previouslyFocusedIndexPath == nil,
+              let previous = context.previouslyFocusedView,
+              previous.isDescendant(of: view),
               let next = context.nextFocusedIndexPath,
               next.item != selectedIndex,
               categories.indices.contains(selectedIndex)

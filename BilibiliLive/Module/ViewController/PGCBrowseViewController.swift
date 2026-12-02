@@ -57,8 +57,8 @@ class PGCIndexContentViewController: StandardVideoCollectionViewController<PGCIn
     private var defaultChoices = [String: String]()
     /// 每次改筛选加一；请求返回时代数变了说明结果已过期，丢弃（抛 CancellationError，基类不追加、不弹错）
     private var selectionGeneration = 0
-    /// 改筛选后、新筛选的第一页回来之前为 true：期间旧列表仍在，滚动触发的翻页一律拦下，
-    /// 否则第 2 页可能先于第 1 页返回、被追加到旧列表并把页码推进，第 1 页回来后又被整体替换
+    /// 改筛选后、新筛选的第一页成功返回之前为 true，期间滚动触发的翻页一律拦下，
+    /// 否则第 2 页可能先于第 1 页返回并推进页码，或在第 1 页失败后接到不属于当前筛选的列表后面
     private var awaitingFirstPage = false
     private var pendingReload = false
     private weak var headerView: PGCFilterHeaderView?
@@ -111,12 +111,6 @@ class PGCIndexContentViewController: StandardVideoCollectionViewController<PGCIn
             throw CancellationError()
         }
         let generation = selectionGeneration
-        defer {
-            // 当前筛选的第一页已结束（成功或失败），恢复翻页
-            if page == 1, generation == selectionGeneration {
-                awaitingFirstPage = false
-            }
-        }
         do {
             var parameters = category.scopeParameters(legacy: useLegacyScope)
             parameters["type"] = category.usesIndexType && !useLegacyScope ? 0 : 1
@@ -128,6 +122,10 @@ class PGCIndexContentViewController: StandardVideoCollectionViewController<PGCIn
             }
             let res = try await WebRequest.requestPGCIndex(parameters: parameters, page: page)
             guard generation == selectionGeneration else { throw CancellationError() }
+            if page == 1 {
+                // 新筛选的第一页成功返回才恢复翻页；失败时保持暂停，避免把第 2 页接在空列表或旧数据后面
+                awaitingFirstPage = false
+            }
             hasNext = res.has_next.map { $0 != 0 }
             return res.list ?? []
         } catch {
@@ -222,6 +220,8 @@ class PGCIndexContentViewController: StandardVideoCollectionViewController<PGCIn
         selectionGeneration += 1
         awaitingFirstPage = true
         headerView?.update(chips: makeChips())
+        // 立即清掉旧筛选的结果：加载中或加载失败时都不会再显示、也不会被接上新筛选的分页
+        collectionVC.displayDatas = []
         super.reloadData()
     }
 }
