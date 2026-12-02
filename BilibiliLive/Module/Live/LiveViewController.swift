@@ -10,22 +10,49 @@ import SwiftyJSON
 import UIKit
 
 class LiveViewController: CategoryViewController {
+    private lazy var fixedCategories = [
+        CategoryDisplayModel(title: "关注", contentVC: MyLiveViewController()),
+        CategoryDisplayModel(title: "推荐", contentVC: AreaLiveViewController(areaID: -1)),
+        CategoryDisplayModel(title: "人气", contentVC: AreaLiveViewController(areaID: 0)),
+    ]
+
+    /// 父分区 id → 内容页。分区树更新时按 id 复用，已打开的页面不重建
+    private var areaPages = [Int: LiveAreaRoomListViewController]()
+
     override func viewDidLoad() {
-        categories = [
-            CategoryDisplayModel(title: "关注", contentVC: MyLiveViewController()),
-            CategoryDisplayModel(title: "推荐", contentVC: AreaLiveViewController(areaID: -1)),
-            CategoryDisplayModel(title: "人气", contentVC: AreaLiveViewController(areaID: 0)),
-            CategoryDisplayModel(title: "娱乐", contentVC: AreaLiveViewController(areaID: 1)),
-            CategoryDisplayModel(title: "虚拟主播", contentVC: AreaLiveViewController(areaID: 9)),
-            CategoryDisplayModel(title: "网游", contentVC: AreaLiveViewController(areaID: 2)),
-            CategoryDisplayModel(title: "手游", contentVC: AreaLiveViewController(areaID: 3)),
-            CategoryDisplayModel(title: "单机", contentVC: AreaLiveViewController(areaID: 6)),
-            CategoryDisplayModel(title: "生活", contentVC: AreaLiveViewController(areaID: 10)),
-            CategoryDisplayModel(title: "电台", contentVC: AreaLiveViewController(areaID: 5)),
-            CategoryDisplayModel(title: "知识", contentVC: AreaLiveViewController(areaID: 11)),
-            CategoryDisplayModel(title: "赛事", contentVC: AreaLiveViewController(areaID: 13)),
-        ]
+        categories = makeCategories(areas: LiveAreaStore.shared.areas)
         super.viewDidLoad()
+        Task { [weak self] in
+            await LiveAreaStore.shared.load()
+            self?.applyAreas(LiveAreaStore.shared.areas)
+        }
+    }
+
+    override func reloadData() {
+        super.reloadData()
+        // 分区树之前没拿到时再试一次
+        guard !LiveAreaStore.shared.isFresh else { return }
+        Task { [weak self] in
+            await LiveAreaStore.shared.load()
+            self?.applyAreas(LiveAreaStore.shared.areas)
+        }
+    }
+
+    private func applyAreas(_ areas: [LiveParentArea]) {
+        let newCategories = makeCategories(areas: areas)
+        // 和分类条上现有的一样（同样的页面、同样的名称）就不刷新
+        let unchanged = newCategories.count == categories.count
+            && zip(newCategories, categories).allSatisfy { $0.title == $1.title && $0.contentVC === $1.contentVC }
+        guard !unchanged else { return }
+        updateCategories(newCategories)
+    }
+
+    private func makeCategories(areas: [LiveParentArea]) -> [CategoryDisplayModel] {
+        fixedCategories + areas.map { area in
+            let page = areaPages[area.id] ?? LiveAreaRoomListViewController(parentAreaID: area.id)
+            areaPages[area.id] = page
+            return CategoryDisplayModel(title: area.name, contentVC: page)
+        }
     }
 }
 
@@ -66,12 +93,11 @@ class AreaLiveViewController: StandardVideoCollectionViewController<AreaLiveRoom
     }
 
     override func request(page: Int) async throws -> [AreaLiveRoom] {
-        if areaID == 0 {
-            return try await WebRequest.requestHotLiveRoom(page: page)
-        } else if areaID == -1 {
+        if areaID == -1 {
             return try await WebRequest.requestRecommandLiveRoom(page: page)
         }
-        return try await WebRequest.requestAreaLiveRoom(area: areaID, page: page)
+        // parent_area_id 为 0 时返回全站按人气排序的直播间
+        return try await WebRequest.requestAreaLiveRoom(parentAreaID: areaID, page: page).list
     }
 
     override func goDetail(with record: AreaLiveRoom) {
@@ -128,22 +154,52 @@ extension WebRequest {
         return resp.rooms
     }
 
-    static func requestAreaLiveRoom(area: Int, page: Int) async throws -> [AreaLiveRoom] {
-        struct Resp: Codable {
-            let list: [AreaLiveRoom]
-        }
+    static let areaLiveRoomPageSize = 30
 
-        let resp: Resp = try await request(url: EndPoint.areaRoomList, parameters: ["parent_area_id": area, "area_id": 0, "sort_type": "online", "page": page, "page_size": 30])
-        return resp.list
-    }
-
-    static func requestHotLiveRoom(page: Int) async throws -> [AreaLiveRoom] {
-        // parent_area_id 为 0 时返回全站按人气排序的直播间
-        try await requestAreaLiveRoom(area: 0, page: page)
+    /// 分区直播间列表（room/v3/area/getRoomList）。`areaID` 为子分区 id，0 表示父分区下全部；
+    /// `parentAreaID` 为 0 时是全站。排序 `sort` 取 online（人气）或 live_time（最新开播）
+    static func requestAreaLiveRoom(parentAreaID: Int, areaID: Int = 0, sort: LiveRoomSort = .online, page: Int) async throws -> AreaLiveRoomPage {
+        try await request(url: EndPoint.areaRoomList, parameters: ["parent_area_id": parentAreaID,
+                                                                   "area_id": areaID,
+                                                                   "sort_type": sort.rawValue,
+                                                                   "page": page,
+                                                                   "page_size": areaLiveRoomPageSize])
     }
 
     static func requestRecommandLiveRoom(page: Int) async throws -> [AreaLiveRoom] {
         try await request(url: EndPoint.recommandLive, parameters: ["page": page, "page_size": 30])
+    }
+}
+
+enum LiveRoomSort: String, CaseIterable {
+    case online
+    case liveTime = "live_time"
+
+    var name: String {
+        switch self {
+        case .online: return "人气直播"
+        case .liveTime: return "最新开播"
+        }
+    }
+}
+
+/// 分区直播间列表的一页。`count`（总数）和 `has_more` 不一定有，类型不对时按没有处理
+struct AreaLiveRoomPage: Decodable {
+    let list: [AreaLiveRoom]
+    let count: Int?
+    let hasMore: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case list
+        case count
+        case has_more
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        list = try container.decodeIfPresent([AreaLiveRoom].self, forKey: .list) ?? []
+        count = (try? container.decodeIfPresent(Int.self, forKey: .count)) ?? nil
+        hasMore = ((try? container.decodeIfPresent(Int.self, forKey: .has_more)) ?? nil).map { $0 != 0 }
     }
 }
 
