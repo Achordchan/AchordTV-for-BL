@@ -9,7 +9,62 @@ import Combine
 import Kingfisher
 import UIKit
 
-class SearchResultViewController: UIViewController {
+/// 搜索结果页：顶部分类条「综合 / 视频 / 番剧 / 影视 / 直播」。
+/// 负责搜索框（联想词、热搜、搜索历史、输入防抖），把关键词分发给各分类；各分类只在可见时才发起搜索。
+class SearchResultViewController: CategoryViewController {
+    @Published var searchText: String = ""
+    var cancellable: Cancellable?
+    private let suggestDelayWork = DelayWork(delay: 1.0, noDelayForFirstTask: true)
+    private var showHistorySuggest = false
+    private let hotSuggestLimit = 6
+    private var hotSuggestsCache: [SuggestEntry] = []
+
+    private let overviewVC = SearchOverviewViewController()
+    private let videoVC = SearchVideoListViewController()
+    private let bangumiVC = SearchMediaListViewController(searchType: "media_bangumi")
+    private let movieVC = SearchMediaListViewController(searchType: "media_ft")
+    private let liveVC = SearchLiveListViewController()
+
+    override func viewDidLoad() {
+        categories = [
+            CategoryDisplayModel(title: "综合", contentVC: overviewVC),
+            CategoryDisplayModel(title: "视频", contentVC: videoVC),
+            CategoryDisplayModel(title: "番剧", contentVC: bangumiVC),
+            CategoryDisplayModel(title: "影视", contentVC: movieVC),
+            CategoryDisplayModel(title: "直播", contentVC: liveVC),
+        ]
+        super.viewDidLoad()
+
+        cancellable = $searchText
+            .filter({ $0.count > 0 })
+            .debounce(for: 1.5, scheduler: RunLoop.main)
+            .removeDuplicates()
+            .sink { [weak self] key in
+                self?.apply(keyword: key)
+            }
+    }
+
+    private func apply(keyword: String) {
+        overviewVC.keyword = keyword
+        videoVC.keyword = keyword
+        bangumiVC.keyword = keyword
+        movieVC.keyword = keyword
+        liveVC.keyword = keyword
+    }
+
+    override func didUpdateFocus(in context: UIFocusUpdateContext, with coordinator: UIFocusAnimationCoordinator) {
+        super.didUpdateFocus(in: context, with: coordinator)
+        // 从搜索框进入结果区（分类条或结果）时，认为本搜索词是用户想要的，保存搜索历史
+        guard !searchText.isEmpty,
+              let next = context.nextFocusedView, next.isDescendant(of: view),
+              context.previouslyFocusedView?.isDescendant(of: view) != true
+        else { return }
+        Settings.addHistory(searchText)
+    }
+}
+
+/// 「综合」：综合搜索的总览，按视频、番剧、影视、用户、直播分组横排展示。
+class SearchOverviewViewController: UIViewController {
     var collectionView: UICollectionView!
     var dataSource: UICollectionViewDiffableDataSource<SearchList, Item>!
     var currentSnapshot: NSDiffableDataSourceSnapshot<SearchList, Item>!
@@ -22,12 +77,21 @@ class SearchResultViewController: UIViewController {
         case liveRoom(SearchLiveResult.Result.LiveRoom)
     }
 
-    @Published var searchText: String = ""
-    var cancellable: Cancellable?
-    private let suggestDelayWork = DelayWork(delay: 1.0, noDelayForFirstTask: true)
-    private var showHistorySuggest = false
-    private let hotSuggestLimit = 6
-    private var hotSuggestsCache: [SuggestEntry] = []
+    /// 当前关键词；可见时立即搜索，不可见时等出现再搜
+    var keyword = "" {
+        didSet {
+            guard keyword != oldValue else { return }
+            if isViewLoaded, view.window != nil {
+                startSearch()
+            } else {
+                needsSearch = true
+            }
+        }
+    }
+
+    private var needsSearch = false
+    /// 每次搜索加一；先发后到的旧结果不再覆盖新结果
+    private var searchGeneration = 0
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -40,27 +104,35 @@ class SearchResultViewController: UIViewController {
             make.edges.equalToSuperview()
         }
         configureDataSource()
+    }
 
-        cancellable = $searchText
-            .filter({ $0.count > 0 })
-            .debounce(for: 1.5, scheduler: RunLoop.main)
-            .removeDuplicates()
-            .sink { [weak self] key in
-                guard let self else { return }
-                Task { @MainActor in
-                    await self.performSearch(key: key)
-                }
-            }
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        if needsSearch {
+            needsSearch = false
+            startSearch()
+        }
+    }
+
+    private func startSearch() {
+        let key = keyword
+        guard !key.isEmpty else { return }
+        searchGeneration += 1
+        let generation = searchGeneration
+        Task { @MainActor in
+            await self.performSearch(key: key, generation: generation)
+        }
     }
 
     @MainActor
-    private func performSearch(key: String) async {
+    private func performSearch(key: String, generation: Int) async {
         // 使用 async let 并行请求
         async let searchResultTask = WebRequest.requestSearchResult(key: key)
         async let liveResultTask = WebRequest.requestSearchLiveResult(key: key)
 
         let searchResult = try? await searchResultTask
         let liveResult = try? await liveResultTask
+        guard generation == searchGeneration else { return }
 
         updateSnapshot(searchResult: searchResult, liveResult: liveResult)
     }
@@ -109,7 +181,7 @@ class SearchResultViewController: UIViewController {
     }
 }
 
-extension SearchResultViewController {
+extension SearchOverviewViewController {
     private func createLayout() -> UICollectionViewLayout {
         let sectionProvider = { [self]
             (sectionIndex: Int, layoutEnvironment: NSCollectionLayoutEnvironment) -> NSCollectionLayoutSection? in
@@ -202,7 +274,7 @@ extension SearchResultViewController {
     }
 }
 
-extension SearchResultViewController: UICollectionViewDelegate {
+extension SearchOverviewViewController: UICollectionViewDelegate {
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
         guard let data = dataSource.itemIdentifier(for: indexPath) else { return }
         switch data {
@@ -218,16 +290,7 @@ extension SearchResultViewController: UICollectionViewDelegate {
             present(upSpaceVC, animated: true)
         case let .liveRoom(data):
             let playerVC = LivePlayerViewController()
-            let room = LiveRoom(
-                title: data.title,
-                room_id: data.roomid,
-                uname: data.uname,
-                area_v2_name: data.cate_name,
-                keyframe: data.cover?.absoluteString,
-                face: data.uface,
-                cover_from_user: data.user_cover
-            )
-            playerVC.room = room
+            playerVC.room = data.toLiveRoom()
             present(playerVC, animated: true)
         }
     }
@@ -237,13 +300,6 @@ extension SearchResultViewController: UICollectionViewDelegate {
             return IndexPath(item: 0, section: 0)
         }
         return nil
-    }
-
-    func collectionView(_ collectionView: UICollectionView, didUpdateFocusIn context: UICollectionViewFocusUpdateContext, with coordinator: UIFocusAnimationCoordinator) {
-        // 从搜索框进入结果查看时，认为本搜索词是用户想要的，保存搜索历史
-        if context.previouslyFocusedIndexPath == nil && context.nextFocusedIndexPath != nil {
-            Settings.addHistory(searchText)
-        }
     }
 }
 

@@ -73,7 +73,7 @@ class PGCIndexContentViewController: StandardVideoCollectionViewController<PGCIn
     /// 否则第 2 页可能先于第 1 页返回并推进页码，或在第 1 页失败后接到不属于当前筛选的列表后面
     private var awaitingFirstPage = false
     private var pendingReload = false
-    private weak var headerView: PGCFilterHeaderView?
+    private weak var headerView: FilterChipHeaderView?
 
     init(category: PGCCategory) {
         self.category = category
@@ -89,8 +89,8 @@ class PGCIndexContentViewController: StandardVideoCollectionViewController<PGCIn
         super.setupCollectionView()
         collectionVC.pageSize = WebRequest.pgcIndexPageSize
         collectionVC.showHeader = true
-        collectionVC.customHeaderConfig = FeedHeaderConfig(viewType: PGCFilterHeaderView.self,
-                                                           estimatedHeight: PGCFilterHeaderView.height)
+        collectionVC.customHeaderConfig = FeedHeaderConfig(viewType: FilterChipHeaderView.self,
+                                                           estimatedHeight: FilterChipHeaderView.height)
         { [weak self] header, _ in
             guard let self else { return }
             self.headerView = header
@@ -176,9 +176,9 @@ class PGCIndexContentViewController: StandardVideoCollectionViewController<PGCIn
         headerView?.update(chips: makeChips())
     }
 
-    private func makeChips() -> [PGCFilterHeaderView.Chip] {
+    private func makeChips() -> [FilterChipHeaderView.Chip] {
         guard let condition else { return [] }
-        var chips = [PGCFilterHeaderView.Chip]()
+        var chips = [FilterChipHeaderView.Chip]()
         if let orders = condition.order, !orders.isEmpty {
             let current = orders.first { $0.field == choices["order"] }?.name ?? orders[0].name
             chips.append(.init(kind: .order, title: current, isActive: choices["order"] != defaultChoices["order"]))
@@ -196,7 +196,7 @@ class PGCIndexContentViewController: StandardVideoCollectionViewController<PGCIn
         return chips
     }
 
-    private func handle(chip: PGCFilterHeaderView.Chip) {
+    private func handle(chip: FilterChipHeaderView.Chip) {
         guard let condition else { return }
         switch chip.kind {
         case .order:
@@ -235,102 +235,6 @@ class PGCIndexContentViewController: StandardVideoCollectionViewController<PGCIn
         // 立即清掉旧筛选的结果：加载中或加载失败时都不会再显示、也不会被接上新筛选的分页
         collectionVC.displayDatas = []
         super.reloadData()
-    }
-}
-
-// MARK: - 筛选行
-
-/// 片库上方的一行筛选标签：排序、各筛选分组、重置。已改过的标签高亮。
-final class PGCFilterHeaderView: UICollectionReusableView {
-    struct Chip {
-        enum Kind {
-            case order
-            case filter(field: String)
-            case reset
-        }
-
-        let kind: Kind
-        let title: String
-        let isActive: Bool
-    }
-
-    static let height: CGFloat = 100
-    private static let chipHeight: CGFloat = 60
-
-    var onSelect: ((Chip) -> Void)?
-
-    var leadingInset: CGFloat = 30 {
-        didSet {
-            guard leadingInset != oldValue else { return }
-            layout.sectionInset = UIEdgeInsets(top: 0, left: leadingInset, bottom: 0, right: leadingInset)
-        }
-    }
-
-    private var chips = [Chip]()
-    private let layout = UICollectionViewFlowLayout()
-    private lazy var collectionView = UICollectionView(frame: .zero, collectionViewLayout: layout)
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        layout.scrollDirection = .horizontal
-        layout.minimumLineSpacing = 16
-        layout.sectionInset = UIEdgeInsets(top: 0, left: leadingInset, bottom: 0, right: leadingInset)
-
-        collectionView.backgroundColor = .clear
-        collectionView.clipsToBounds = false
-        collectionView.showsHorizontalScrollIndicator = false
-        collectionView.contentInsetAdjustmentBehavior = .never
-        collectionView.remembersLastFocusedIndexPath = true
-        collectionView.register(CategoryChipCell.self, forCellWithReuseIdentifier: CategoryChipCell.reuseID)
-        collectionView.dataSource = self
-        collectionView.delegate = self
-        addSubview(collectionView)
-        collectionView.snp.makeConstraints { make in
-            make.top.leading.trailing.equalToSuperview()
-            make.height.equalTo(Self.chipHeight)
-            make.bottom.equalToSuperview().inset(Self.height - Self.chipHeight)
-        }
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    func update(chips newChips: [Chip]) {
-        chips = newChips
-        collectionView.reloadData()
-    }
-
-    private static func displayTitle(of chip: Chip) -> String {
-        switch chip.kind {
-        case .reset:
-            return chip.title
-        case .order, .filter:
-            return chip.title + " ▾"
-        }
-    }
-}
-
-extension PGCFilterHeaderView: UICollectionViewDataSource, UICollectionViewDelegateFlowLayout {
-    func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int {
-        chips.count
-    }
-
-    func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
-        let cell = collectionView.dequeueReusableCell(withReuseIdentifier: CategoryChipCell.reuseID, for: indexPath) as! CategoryChipCell
-        let chip = chips[indexPath.item]
-        cell.title = Self.displayTitle(of: chip)
-        cell.isCurrent = chip.isActive
-        return cell
-    }
-
-    func collectionView(_ collectionView: UICollectionView, layout collectionViewLayout: UICollectionViewLayout, sizeForItemAt indexPath: IndexPath) -> CGSize {
-        CGSize(width: CategoryChipCell.width(for: Self.displayTitle(of: chips[indexPath.item])), height: Self.chipHeight)
-    }
-
-    func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
-        onSelect?(chips[indexPath.item])
     }
 }
 
