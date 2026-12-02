@@ -176,7 +176,8 @@ struct Season: Codable, DisplayData {
     var pic: URL? { cover }
 
     let title: String
-    let cover: URL?
+    /// 必填：没有封面的条目由列表的逐条解码跳过（卡片复用时不会清掉旧封面）
+    let cover: URL
     let season_id: Int
     let new_ep: NewEP?
 }
