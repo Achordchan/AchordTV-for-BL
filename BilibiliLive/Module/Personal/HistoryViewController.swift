@@ -129,10 +129,12 @@ class HistoryContentViewController: StandardVideoCollectionViewController<Histor
             guard let aid = record.history.oid else { return }
             VideoDetailViewController.create(aid: aid, cid: record.history.cid).present(from: self)
         case .pgc:
+            // 有 epid 跳到看过的那一集；没有时按剧集打开。剧集条目的 kid 是剧集 ssid
+            // （删除接口的 kid 即 `pgc_{ssid}`），history.oid 是该集的稿件 avid，不用于定位剧集
             if let epid = record.history.epid, epid > 0 {
                 VideoDetailViewController.create(epid: epid).present(from: self)
-            } else if let aid = record.history.oid {
-                VideoDetailViewController.create(aid: aid, cid: record.history.cid).present(from: self)
+            } else if let seasonID = record.kid, seasonID > 0 {
+                VideoDetailViewController.create(seasonId: seasonID).present(from: self)
             }
         case .live:
             guard record.live_status == 1, let roomID = record.history.oid else {
