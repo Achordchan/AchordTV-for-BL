@@ -18,6 +18,9 @@ class StandardVideoCollectionViewController<T: PlayableData>: UIViewController, 
     var reloadInterval: TimeInterval = 60 * 60
     var reloading = false
     private var page = 0
+    /// 每发起一次翻页、或整表重载时加一。翻页请求返回时令牌变了，说明已有更新的翻页或重载接手，
+    /// 这次结果既不追加、也不能清掉别人的加载中状态
+    private var loadMoreToken = 0
     override var preferredFocusEnvironments: [UIFocusEnvironment] {
         return [collectionVC.collectionView]
     }
@@ -91,6 +94,7 @@ class StandardVideoCollectionViewController<T: PlayableData>: UIViewController, 
             reloading = false
         }
         lastReloadDate = Date()
+        loadMoreToken += 1
         page = 1
         do {
             let res = try await request(page: 1)
@@ -99,6 +103,8 @@ class StandardVideoCollectionViewController<T: PlayableData>: UIViewController, 
         } catch is CancellationError {
             // 子类判定结果已过期（例如加载期间切换了筛选），不更新列表也不提示
         } catch let err {
+            // 重载前可能有翻页在途（其令牌已作废、不会再清状态），这里清掉，之后滚到末尾可重试
+            collectionVC.loadMoreDidFail()
             let alert = UIAlertController(title: "Error", message: "\(err)", preferredStyle: .alert)
             alert.addAction(.init(title: "Ok", style: .cancel))
             present(alert, animated: true)
@@ -109,12 +115,17 @@ class StandardVideoCollectionViewController<T: PlayableData>: UIViewController, 
 
     private func loadMore() {
         guard supportPullToLoad() else { return }
+        loadMoreToken += 1
+        let token = loadMoreToken
         Task {
-            do {
-                if let res = (try? await request(page: page + 1)) {
-                    page = page + 1
-                    collectionVC.appendData(displayData: res, hasMore: hasMoreAfterRequest())
-                }
+            let res = try? await request(page: page + 1)
+            guard token == loadMoreToken else { return }
+            if let res {
+                page = page + 1
+                collectionVC.appendData(displayData: res, hasMore: hasMoreAfterRequest())
+            } else {
+                // 失败或被子类作废：只清掉加载中状态，滚到末尾时可重试，否则翻页会一直卡住
+                collectionVC.loadMoreDidFail()
             }
         }
     }
