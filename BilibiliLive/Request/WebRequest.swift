@@ -356,12 +356,19 @@ extension WebRequest {
 
     /// 收藏夹（自建或订阅的他人收藏夹）的一页内容。`hasMore` 为接口返回的 has_more，缺失时为 nil；
     /// `rawCount` 为本页接口返回的条数（含解析失败被跳过的），has_more 缺失时用于判断是否到底。
-    static func requestFavResources(mediaId: Int, page: Int, order: String) async throws -> (medias: [FavData], rawCount: Int, hasMore: Bool?) {
+    /// `keyword` 非空时在当前收藏夹内搜索：带上 keyword 与 type=0（0 为当前收藏夹，1 为全部收藏夹），
+    /// 与 PiliPlus 收藏夹内搜索的参数一致；为空时请求与不搜索时完全相同。
+    static func requestFavResources(mediaId: Int, page: Int, order: String, keyword: String = "") async throws -> (medias: [FavData], rawCount: Int, hasMore: Bool?) {
         struct Resp: Decodable {
             let medias: LossyDecodableList<FavData>?
             let has_more: Bool?
         }
-        let res: Resp = try await request(method: .get, url: EndPoint.fav, parameters: ["media_id": mediaId, "ps": 20, "pn": page, "order": order, "platform": "web"])
+        var parameters: [String: Any] = ["media_id": mediaId, "ps": 20, "pn": page, "order": order, "platform": "web"]
+        if !keyword.isEmpty {
+            parameters["keyword"] = keyword
+            parameters["type"] = 0
+        }
+        let res: Resp = try await request(method: .get, url: EndPoint.fav, parameters: parameters)
         return (res.medias?.items ?? [], res.medias?.rawCount ?? 0, res.has_more)
     }
 
@@ -751,6 +758,11 @@ struct LossyDecodableList<Element: Decodable>: Decodable {
 }
 
 struct FavData: PlayableData, Codable {
+    /// `type` 取值（x/v3/fav/resource/list 文档）：2 视频稿件，12 音频（id 为 auid），21 视频合集（id 为合集 id）；
+    /// 番剧条目带 `ogv`
+    static let audioType = 12
+    static let ugcSeasonType = 21
+
     var cover: String
     var upper: VideoOwner
     var id: Int

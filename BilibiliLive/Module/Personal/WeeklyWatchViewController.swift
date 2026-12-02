@@ -108,6 +108,9 @@ class WeeklyWatchViewController: StandardVideoCollectionViewController<VideoDeta
             }
         case .reset:
             select(number: nil)
+        case .search:
+            // 本页不显示搜索标签
+            break
         }
     }
 
