@@ -73,6 +73,9 @@ class HistoryContentViewController: StandardVideoCollectionViewController<Histor
     }
 
     override func request(page: Int) async throws -> [HistoryItem] {
+        // 刷新失败时要恢复的翻页状态：基类刷新失败不会清空列表，旧列表还在，应能接着往下翻
+        let previousCursor = cursor
+        let previousAwaitingFirstPage = awaitingFirstPage
         if page == 1 {
             listGeneration += 1
             awaitingFirstPage = true
@@ -84,7 +87,18 @@ class HistoryContentViewController: StandardVideoCollectionViewController<Histor
         let generation = listGeneration
         requestSerial += 1
         let serial = requestSerial
-        let res = try await WebRequest.requestHistoryCursor(type: category.rawValue, cursor: cursor)
+        let res: HistoryCursorResult
+        do {
+            res = try await WebRequest.requestHistoryCursor(type: category.rawValue, cursor: cursor)
+        } catch {
+            if page == 1, generation == listGeneration {
+                // 刷新失败：恢复刷新前的游标和翻页状态。若之前已加载过列表，翻页从旧列表末尾继续；
+                // 若是首次加载就失败（列表为空），仍保持暂停
+                cursor = previousCursor
+                awaitingFirstPage = previousAwaitingFirstPage
+            }
+            throw error
+        }
         guard generation == listGeneration else { throw CancellationError() }
         let list = res.list ?? []
         if let next = res.cursor {
