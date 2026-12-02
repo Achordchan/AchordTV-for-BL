@@ -437,6 +437,7 @@ extension TabBarPage {
         case .tvRecommend: return "sparkles.tv"
         case .hot: return "flame"
         case .ranking: return "chart.bar"
+        case .pgc: return "film"
         case .follows: return "heart.text.square"
         case .favorite: return "star"
         case .personal: return "person.crop.circle"

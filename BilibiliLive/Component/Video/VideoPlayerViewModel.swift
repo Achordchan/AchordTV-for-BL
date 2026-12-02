@@ -248,6 +248,10 @@ class VideoPlayerViewModel {
         } catch let err {
             if case let .statusFail(code, message) = err as? RequestError {
                 throw "\(code) \(message)，可能需要大会员"
+            } else if playInfo.isBangumi, case .decodeFail = err as? RequestError {
+                // 版权加密或仅限试看的番剧/影视，取流结果里没有可用的 DASH 视频流
+                Logger.warn("[pgc] 取流结果无法解析 epid=\(playInfo.epid ?? 0) seasonId=\(playInfo.seasonId ?? 0): \(err)")
+                throw "该片暂时无法在 Apple TV 上播放（可能是版权加密或仅限试看）"
             } else if await infoReq?.is_upower_exclusive == true {
                 throw "该视频为充电专属视频 \(err)"
             } else {

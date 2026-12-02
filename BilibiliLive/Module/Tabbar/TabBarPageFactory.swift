@@ -23,6 +23,8 @@ class TabBarPageVCFactory {
             vc = HotViewController()
         case .ranking:
             vc = RankingViewController()
+        case .pgc:
+            vc = PGCBrowseViewController()
         case .follows:
             vc = FollowsViewController()
         case .favorite:
