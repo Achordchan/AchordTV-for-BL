@@ -305,15 +305,6 @@ extension WebRequest {
         try await request(url: EndPoint.userEpisodeInfo, parameters: ["ep_id": epid])
     }
 
-    static func requestHistory(complete: (([HistoryData]) -> Void)?) {
-        request(url: "https://api.bilibili.com/x/v2/history") {
-            (result: Result<[HistoryData], RequestError>) in
-            if let data = try? result.get() {
-                complete?(data)
-            }
-        }
-    }
-
     static func requestTopFeedRecommend(pageIndex: Int, pageSize: Int = 12) async throws -> WebTopFeedRecommendResponse {
         let safePageIndex = max(pageIndex, 1)
         let safePageSize = min(max(pageSize, 1), 30)
@@ -691,49 +682,6 @@ extension WebRequest {
 
 extension WebRequest.UpSpaceInfo: AvatarProviding {
     var avatar: URL? { face }
-}
-
-struct HistoryData: DisplayData, Codable {
-    struct HistoryPage: Codable, Hashable {
-        let cid: Int
-    }
-
-    let pic: URL?
-
-    let owner: VideoOwner
-    let cid: Int?
-    let aid: Int
-    let progress: Int
-    let duration: Int
-    let view_at: Int
-    let stat: Stat?
-    //    let bangumi: BangumiData?
-
-    // displayData
-    let title: String
-    var ownerName: String { owner.name }
-    var avatar: URL? {
-        if owner.face != nil {
-            return URL(string: owner.face!)
-        }
-        return nil
-    }
-
-    var date: String? {
-        DateFormatter.relativeTimeStringFor(timestamp: view_at)
-    }
-
-    var overlay: DisplayOverlay? {
-        var leftItems = [DisplayOverlay.DisplayOverlayItem]()
-        var rightItems = [DisplayOverlay.DisplayOverlayItem]()
-        rightItems.append(DisplayOverlay.DisplayOverlayItem(icon: nil, text: "\(TimeInterval(progress).timeString())/\(TimeInterval(duration).timeString())"))
-        return DisplayOverlay(leftItems: leftItems, rightItems: rightItems)
-    }
-
-    struct Stat: Codable, Hashable {
-        let view: Int
-        let danmaku: Int
-    }
 }
 
 struct FavData: PlayableData, Codable {
