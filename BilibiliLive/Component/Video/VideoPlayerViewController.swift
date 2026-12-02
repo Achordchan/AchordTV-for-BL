@@ -105,6 +105,14 @@ final class VideoSequenceProvider {
         playSeq.append(contentsOf: newItems)
     }
 
+    /// 移除满足条件的条目（例如推荐卡片被标记不感兴趣）。当前位置之前的条目被移除时，下标随之前移，
+    /// 保持指向原来那一条；当前这一条被移除时指向顶上来的下一条
+    func removeAll(where shouldRemove: (PlayInfo) -> Bool) {
+        let removedBeforeCurrent = playSeq.prefix(currentIndex).filter(shouldRemove).count
+        playSeq.removeAll(where: shouldRemove)
+        currentIndex = max(0, min(currentIndex - removedBeforeCurrent, playSeq.count - 1))
+    }
+
     func peekPrevious() -> PlayInfo? {
         guard hasPrevious else { return nil }
         return playSeq[currentIndex - 1]

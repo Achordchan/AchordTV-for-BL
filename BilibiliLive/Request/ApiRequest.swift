@@ -28,6 +28,8 @@ enum ApiRequest {
         static let refresh = "https://passport.bilibili.com/api/v2/oauth2/refresh_token"
         static let ssoCookie = "https://passport.bilibili.com/api/login/sso"
         static let feed = "https://app.bilibili.com/x/v2/feed/index"
+        /// 推荐流「不感兴趣」负反馈（参数与 PiliPlus 一致：goto、id，reason_id 与 feedback_id 二选一）
+        static let feedDislike = "https://app.bilibili.com/x/feed/dislike"
         static let season = "https://api.bilibili.com/pgc/view/v2/app/season"
     }
 
@@ -275,11 +277,33 @@ enum ApiRequest {
             let cover_left_text_2: String?
             let cover_left_text_3: String?
             let cover_right_text: String?
+            let card_goto: String?
+            /// 卡片三点菜单，里面有「不感兴趣」原因与「反馈」原因；新版字段，没有时回退到 three_point
+            let three_point_v2: ThreePointV2?
+            let three_point: ThreePoint?
 
             enum CodingKeys: String, CodingKey {
                 case can_play, title, param, args, idx, cover, goto, top_rcmd_reason, bottom_rcmd_reason, desc, player_args
                 case cover_left_text_1, cover_left_text_2, cover_left_text_3, cover_right_text
+                case card_goto, three_point_v2, three_point
                 case avatar_info = "avatar"
+            }
+
+            /// 提交「不感兴趣」需要的信息；拿不到稿件 id 时为 nil
+            var dislikeInfo: FeedDislikeInfo? {
+                guard let id = Int(param), id > 0 else { return nil }
+                let entries = three_point_v2?.entries ?? []
+                var dislikeReasons = entries.first { $0.type == "dislike" }?.reasons ?? []
+                var feedbacks = entries.first { $0.type == "feedback" }?.reasons ?? []
+                if dislikeReasons.isEmpty, feedbacks.isEmpty {
+                    dislikeReasons = three_point?.dislike_reasons ?? []
+                    feedbacks = three_point?.feedbacks ?? []
+                }
+                let cardGoto = card_goto.flatMap { $0.isEmpty ? nil : $0 } ?? goto
+                return FeedDislikeInfo(goto: cardGoto,
+                                       id: id,
+                                       dislikeReasons: dislikeReasons.map(\.reason),
+                                       feedbacks: feedbacks.map(\.reason))
             }
 
             var ownerName: String {
@@ -337,6 +361,100 @@ enum ApiRequest {
             let cover: String?
         }
 
+        /// 三点菜单里的一个原因：{ id, name, toast }。缺 id 或 name 的条目解码失败，由外层跳过
+        struct ThreePointReason: Codable, Hashable {
+            let id: Int
+            let name: String
+            let toast: String?
+
+            enum CodingKeys: String, CodingKey {
+                case id, name, toast
+            }
+
+            init(from decoder: Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                if let intVal = try? container.decode(Int.self, forKey: .id) {
+                    id = intVal
+                } else if let stringVal = try? container.decode(String.self, forKey: .id), let intVal = Int(stringVal) {
+                    id = intVal
+                } else {
+                    throw DecodingError.dataCorruptedError(forKey: .id, in: container, debugDescription: "missing reason id")
+                }
+                name = try container.decode(String.self, forKey: .name)
+                toast = try? container.decodeIfPresent(String.self, forKey: .toast)
+            }
+
+            var reason: FeedDislikeInfo.Reason {
+                FeedDislikeInfo.Reason(id: id, name: name, toast: toast)
+            }
+        }
+
+        /// three_point_v2：数组，每项按 type 区分（watch_later / feedback / dislike），只有后两种带 reasons。
+        /// 宽松解码：格式不符的条目直接跳过，永远不让整个推荐流解码失败
+        struct ThreePointV2: Codable, Hashable {
+            struct Entry: Codable, Hashable {
+                let type: String?
+                let reasons: [ThreePointReason]
+
+                enum CodingKeys: String, CodingKey {
+                    case type, reasons
+                }
+
+                init(from decoder: Decoder) throws {
+                    guard let container = try? decoder.container(keyedBy: CodingKeys.self) else {
+                        type = nil
+                        reasons = []
+                        return
+                    }
+                    type = try? container.decodeIfPresent(String.self, forKey: .type)
+                    if var list = try? container.nestedUnkeyedContainer(forKey: .reasons) {
+                        reasons = list.decodeLossyElements(ThreePointReason.self)
+                    } else {
+                        reasons = []
+                    }
+                }
+            }
+
+            let entries: [Entry]
+
+            init(from decoder: Decoder) throws {
+                if var list = try? decoder.unkeyedContainer() {
+                    entries = list.decodeLossyElements(Entry.self)
+                } else {
+                    entries = []
+                }
+            }
+
+            func encode(to encoder: Encoder) throws {
+                var container = encoder.singleValueContainer()
+                try container.encode(entries)
+            }
+        }
+
+        /// 旧版 three_point：{ dislike_reasons: [...], feedbacks: [...] }，同样宽松解码
+        struct ThreePoint: Codable, Hashable {
+            let dislike_reasons: [ThreePointReason]
+            let feedbacks: [ThreePointReason]
+
+            enum CodingKeys: String, CodingKey {
+                case dislike_reasons, feedbacks
+            }
+
+            init(from decoder: Decoder) throws {
+                let container = try? decoder.container(keyedBy: CodingKeys.self)
+                if var list = try? container?.nestedUnkeyedContainer(forKey: .dislike_reasons) {
+                    dislike_reasons = list.decodeLossyElements(ThreePointReason.self)
+                } else {
+                    dislike_reasons = []
+                }
+                if var list = try? container?.nestedUnkeyedContainer(forKey: .feedbacks) {
+                    feedbacks = list.decodeLossyElements(ThreePointReason.self)
+                } else {
+                    feedbacks = []
+                }
+            }
+        }
+
         struct PlayerArgs: Codable, Hashable {
             let aid: Int?
             let cid: Int?
@@ -382,6 +500,28 @@ enum ApiRequest {
         let idx = "\(lastIdx)"
         let resp: FeedResp = try await request(EndPoint.feed, parameters: ["idx": idx, "flush": "0", "column": "4", "device": "pad", "pull": idx == "0" ? "1" : "0"])
         return resp.items.filter({ $0.goto == "av" })
+    }
+
+    /// 推荐流「不感兴趣」：GET app.bilibili.com/x/feed/dislike，带 access_key 与 app 签名。
+    /// reasonID（不感兴趣原因）与 feedbackID（反馈原因）只传一个。成功时只看 code，不解析 data。
+    /// accessKey 由调用方传入提交时账号的 token，请求发出前切换账号也不会记到另一个账号上
+    static func requestFeedDislike(goto: String, id: Int, reasonID: Int?, feedbackID: Int?, accessKey: String) async throws {
+        var parameters: Parameters = ["goto": goto, "id": id, "access_key": accessKey]
+        if let reasonID {
+            parameters["reason_id"] = reasonID
+        } else if let feedbackID {
+            parameters["feedback_id"] = feedbackID
+        }
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            requestJSON(EndPoint.feedDislike, parameters: parameters, auth: false) { result in
+                switch result {
+                case .success:
+                    continuation.resume()
+                case let .failure(error):
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
     }
 
     static func requestDislike(aid: Int, dislike: Bool) {
@@ -547,5 +687,27 @@ enum ApiRequest {
         // 接口有 has_next 就以它为准，没有时按原始条数是否满一页判断
         let hasMore = (resp.has_next ?? (resp.item.count >= pageSize)) && nextAid != nil
         return UpSpacePage(videos: resp.item.compactMap(\.value), nextAid: nextAid, hasMore: hasMore)
+    }
+}
+
+private struct LossySkippedElement: Decodable {
+    init(from decoder: Decoder) throws {}
+}
+
+extension UnkeyedDecodingContainer {
+    /// 逐个解码数组元素，解不出来的元素跳过（不抛错），用于接口里结构不稳定的列表
+    mutating func decodeLossyElements<T: Decodable>(_ type: T.Type) -> [T] {
+        var result = [T]()
+        while !isAtEnd {
+            if (try? decodeNil()) == true {
+                continue
+            }
+            if let value = try? decode(T.self) {
+                result.append(value)
+            } else if (try? decode(LossySkippedElement.self)) == nil {
+                break
+            }
+        }
+        return result
     }
 }

@@ -20,6 +20,8 @@ struct FeedFlowItem: Hashable {
     let viewCountText: String
     let danmakuCountText: String
     let reasonText: String?
+    /// 推荐流卡片的「不感兴趣」信息；只有 app 推荐接口来源的条目才有，其他来源为 nil
+    let feedDislike: FeedDislikeInfo?
 
     init(aid: Int,
          cid: Int? = nil,
@@ -34,6 +36,7 @@ struct FeedFlowItem: Hashable {
          viewCountText: String = "",
          danmakuCountText: String = "",
          reasonText: String? = nil,
+         feedDislike: FeedDislikeInfo? = nil,
          identityKey: String? = nil)
     {
         self.aid = aid
@@ -49,6 +52,7 @@ struct FeedFlowItem: Hashable {
         self.viewCountText = viewCountText
         self.danmakuCountText = danmakuCountText
         self.reasonText = reasonText
+        self.feedDislike = feedDislike
         self.identityKey = identityKey ?? Self.makeIdentityKey(aid: aid, epid: epid, seasonId: seasonId)
     }
 

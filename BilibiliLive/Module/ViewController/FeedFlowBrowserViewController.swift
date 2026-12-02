@@ -25,6 +25,8 @@ class FeedFlowBrowserViewController: UIViewController, BLTabBarContentVCProtocol
     private lazy var sequenceProvider = VideoSequenceProvider(seq: [])
     private var lastPlayedItemIdentity: String?
     private var isPresentingFeedFlow = false
+    /// 全屏播放期间确认「不感兴趣」的条目：播放器还在用同一个播放序列，回到本页后再移除
+    private var pendingDislikedIdentityKeys = [String]()
     private var activeReloadToken = ""
     private var lastReloadDate = Date.distantPast
 
@@ -184,6 +186,7 @@ class FeedFlowBrowserViewController: UIViewController, BLTabBarContentVCProtocol
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         isPresentingFeedFlow = false
+        applyPendingDislikedRemovals()
         guard !autoReloadIfNeeded() else { return }
         syncSelectionFromSequenceProvider()
         resumePreviewIfNeeded()
@@ -214,6 +217,7 @@ class FeedFlowBrowserViewController: UIViewController, BLTabBarContentVCProtocol
         items = []
         focusedIndex = 0
         lastPlayedItemIdentity = nil
+        pendingDislikedIdentityKeys = []
         configureSequenceProvider(with: [])
         listTitleLabel.text = dataSource.title
         listCollectionView.reloadData()
@@ -279,9 +283,10 @@ class FeedFlowBrowserViewController: UIViewController, BLTabBarContentVCProtocol
     @MainActor
     private func refreshFromStart(generation: Int) async {
         do {
-            let refreshedItems = try await dataSource.refreshFromStart(targetCount: dataSource.initialTargetCount,
-                                                                       maxSourcePages: dataSource.initialMaxSourcePages)
+            let loadedItems = try await dataSource.refreshFromStart(targetCount: dataSource.initialTargetCount,
+                                                                    maxSourcePages: dataSource.initialMaxSourcePages)
             guard !Task.isCancelled, generation == loadGeneration else { return }
+            let refreshedItems = loadedItems.filter { !isDislikedFeedItem($0) }
             if refreshedItems.isEmpty {
                 guard items.isEmpty else { return }
                 restoreEmptyState()
@@ -321,7 +326,7 @@ class FeedFlowBrowserViewController: UIViewController, BLTabBarContentVCProtocol
     private func appendLoadedItems(_ appended: [FeedFlowItem]) {
         guard !appended.isEmpty else { return }
         var seen = Set(items.map(\.identityKey))
-        let deduped = appended.filter { seen.insert($0.identityKey).inserted }
+        let deduped = appended.filter { !isDislikedFeedItem($0) && seen.insert($0.identityKey).inserted }
         guard !deduped.isEmpty else { return }
 
         let start = items.count
@@ -335,6 +340,80 @@ class FeedFlowBrowserViewController: UIViewController, BLTabBarContentVCProtocol
         listCollectionView.performBatchUpdates {
             listCollectionView.insertItems(at: indexPaths)
         }
+    }
+
+    // MARK: - 不感兴趣
+
+    /// 已标记「不感兴趣」的推荐条目。只看带推荐上下文的条目，关注等其他来源不受影响
+    private func isDislikedFeedItem(_ item: FeedFlowItem) -> Bool {
+        item.feedDislike != nil && FeedDislikeStore.shared.contains(aid: item.aid)
+    }
+
+    private func feedDislikeContext(for item: FeedFlowItem) -> FeedDislikeContext? {
+        guard let info = item.feedDislike else { return nil }
+        let identityKey = item.identityKey
+        return FeedDislikeContext(info: info) { [weak self] in
+            self?.removeDislikedItem(identityKey: identityKey)
+        }
+    }
+
+    /// 服务器确认「不感兴趣」后移除卡片。按 identityKey 重新查位置（期间列表可能已刷新或追加），
+    /// 同步更新播放序列、焦点下标和预览
+    private func removeDislikedItem(identityKey: String) {
+        if isPresentingFeedFlow {
+            // 全屏播放器正在用这个播放序列（可能正播着这一条）：现在移除会让「下一条」跳过一个，等回到本页再移除
+            if !pendingDislikedIdentityKeys.contains(identityKey) {
+                pendingDislikedIdentityKeys.append(identityKey)
+            }
+            return
+        }
+        guard let index = items.firstIndex(where: { $0.identityKey == identityKey }) else { return }
+        let previousCount = items.count
+        items.remove(at: index)
+        sequenceProvider.removeAll { FeedFlowItem.identityKey(for: $0) == identityKey }
+        if lastPlayedItemIdentity == identityKey {
+            lastPlayedItemIdentity = nil
+        }
+
+        guard !items.isEmpty else {
+            // 列表空了：重新加载一批推荐
+            reloadData()
+            return
+        }
+
+        let removedFocused = index == focusedIndex
+        if index < focusedIndex {
+            focusedIndex -= 1
+        }
+        focusedIndex = min(focusedIndex, items.count - 1)
+
+        if listCollectionView.numberOfItems(inSection: 0) == previousCount {
+            listCollectionView.performBatchUpdates {
+                listCollectionView.deleteItems(at: [IndexPath(item: index, section: 0)])
+            }
+        } else {
+            listCollectionView.reloadData()
+        }
+        refreshVisibleListCells()
+
+        if removedFocused {
+            // 正在预览的就是这张：换成顶上来的那一张
+            suspendPreview(cancelWarmups: true)
+            resumePreviewIfNeeded()
+        }
+        if items.count - focusedIndex - 1 < dataSource.trailingPrefetchTargetCount {
+            Task {
+                await loadMoreItemsIfNeeded(targetCount: dataSource.trailingPrefetchTargetCount,
+                                            maxSourcePages: dataSource.trailingMaxSourcePages)
+            }
+        }
+    }
+
+    private func applyPendingDislikedRemovals() {
+        guard !pendingDislikedIdentityKeys.isEmpty else { return }
+        let keys = pendingDislikedIdentityKeys
+        pendingDislikedIdentityKeys = []
+        keys.forEach { removeDislikedItem(identityKey: $0) }
     }
 
     private func setupUI() {
@@ -721,7 +800,10 @@ extension FeedFlowBrowserViewController: UICollectionViewDataSource {
         cell.configure(with: item, isCurrent: indexPath.item == focusedIndex)
         cell.onLongPress = { [weak self] in
             guard let self else { return }
-            VideoQuickActionMenu.shared.present(aid: item.aid, title: item.title, from: self)
+            VideoQuickActionMenu.shared.present(aid: item.aid,
+                                                title: item.title,
+                                                from: self,
+                                                feedDislike: self.feedDislikeContext(for: item))
         }
         return cell
     }
