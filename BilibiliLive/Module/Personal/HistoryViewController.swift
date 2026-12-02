@@ -44,6 +44,9 @@ class HistoryContentViewController: StandardVideoCollectionViewController<Histor
     private var listGeneration = 0
     /// 第一页还没成功返回时不翻页（避免翻页结果接在重载前的旧列表后面、或游标错位）
     private var awaitingFirstPage = true
+    /// 本次会话里已删除成功的条目。删除前发出、删除后才返回的请求可能还带着它们，统一过滤掉，
+    /// 避免刷新结果把刚删掉的记录又显示回来
+    private var deletedKeys = Set<String>()
 
     init(category: HistoryCategory) {
         self.category = category
@@ -90,8 +93,12 @@ class HistoryContentViewController: StandardVideoCollectionViewController<Histor
         if page == 1 {
             awaitingFirstPage = false
         }
-        // 专栏、课程等在电视上打不开，不显示（游标仍按原始列表推进）
-        return list.filter { $0.kind != nil }
+        // 专栏、课程等在电视上打不开，不显示；已删除的也不显示（游标仍按原始列表推进）
+        return list.filter { item in
+            guard item.kind != nil else { return false }
+            guard let key = item.deleteKey else { return true }
+            return !deletedKeys.contains(key)
+        }
     }
 
     override func hasMoreAfterRequest() -> Bool? {
@@ -145,7 +152,8 @@ class HistoryContentViewController: StandardVideoCollectionViewController<Histor
             do {
                 try await WebRequest.requestDeleteHistory(kid: deleteKey)
                 guard let self else { return }
-                // 服务器确认后再从列表移除
+                // 服务器确认后再从列表移除；记下来，之后返回的请求里如果还带着它也一并过滤
+                self.deletedKeys.insert(deleteKey)
                 self.collectionVC.displayDatas = self.collectionVC.displayDatas.filter {
                     ($0 as? HistoryItem)?.deleteKey != deleteKey
                 }

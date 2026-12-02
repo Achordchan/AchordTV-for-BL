@@ -110,11 +110,12 @@ class StandardVideoCollectionViewController<T: PlayableData>: UIViewController, 
     private func loadMore() {
         guard supportPullToLoad() else { return }
         Task {
-            do {
-                if let res = (try? await request(page: page + 1)) {
-                    page = page + 1
-                    collectionVC.appendData(displayData: res, hasMore: hasMoreAfterRequest())
-                }
+            if let res = (try? await request(page: page + 1)) {
+                page = page + 1
+                collectionVC.appendData(displayData: res, hasMore: hasMoreAfterRequest())
+            } else {
+                // 失败或被子类作废：只清掉加载中状态，滚到末尾时可重试，否则翻页会一直卡住
+                collectionVC.loadMoreDidFail()
             }
         }
     }

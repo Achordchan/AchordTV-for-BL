@@ -162,6 +162,11 @@ class FeedCollectionViewController: UIViewController {
         }
     }
 
+    /// 翻页请求失败（或被作废）时调用：清掉加载中状态，之后再滚到末尾可以重试；不推进页码、也不标记到底
+    func loadMoreDidFail() {
+        isLoading = false
+    }
+
     override func viewDidLoad() {
         super.viewDidLoad()
         collectionView = UICollectionView(frame: .zero, collectionViewLayout: makeCollectionViewLayout())
