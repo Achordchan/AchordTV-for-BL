@@ -33,6 +33,18 @@ struct PGCCategory {
         }
         return ["season_type": seasonType, "st": seasonType]
     }
+
+    /// 筛选条件接口的类别参数。番剧、国创各客户端写法不一（PiliPlus、LiLite 用 season_type，
+    /// 也有客户端用 index_type），两者取值相同，一并带上，服务端按哪个选类别都能拿到本类别的条件，
+    /// 不会让国创拿到番剧的默认条件。
+    func conditionParameters(legacy: Bool) -> [String: Any] {
+        var parameters = scopeParameters(legacy: legacy)
+        // 电影、电视剧等本来就按 index_type 查；兜底（legacy）时要的正是只按 season_type 查，不能再加回去
+        if !usesIndexType {
+            parameters["index_type"] = seasonType
+        }
+        return parameters
+    }
 }
 
 class PGCBrowseViewController: CategoryViewController {
@@ -148,14 +160,14 @@ class PGCIndexContentViewController: StandardVideoCollectionViewController<PGCIn
     private func loadCondition() async {
         var loaded: PGCIndexCondition?
         do {
-            loaded = try await WebRequest.requestPGCIndexCondition(scope: category.scopeParameters(legacy: false))
+            loaded = try await WebRequest.requestPGCIndexCondition(scope: category.conditionParameters(legacy: false))
         } catch {
             Logger.warn("[pgc] 筛选条件获取失败 type=\(category.seasonType): \(error)")
         }
         if loaded?.isUsable != true, category.usesIndexType {
             // 按 index_type 拿不到条件时改用 season_type，片库请求也一并改用
             useLegacyScope = true
-            loaded = try? await WebRequest.requestPGCIndexCondition(scope: category.scopeParameters(legacy: true))
+            loaded = try? await WebRequest.requestPGCIndexCondition(scope: category.conditionParameters(legacy: true))
         }
         let resolved = loaded.flatMap { $0.isUsable ? $0 : nil } ?? .fallback
         condition = resolved
