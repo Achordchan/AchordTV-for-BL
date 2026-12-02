@@ -61,7 +61,6 @@ class RankingVideoContentViewController: StandardVideoCollectionViewController<V
     }
 
     override func setupCollectionView() {
-        collectionVC.styleOverride = .sideBar
         super.setupCollectionView()
     }
 
@@ -91,7 +90,6 @@ class RankingSeasonContentViewController: StandardVideoCollectionViewController<
     }
 
     override func setupCollectionView() {
-        collectionVC.styleOverride = .sideBar
         super.setupCollectionView()
     }
 

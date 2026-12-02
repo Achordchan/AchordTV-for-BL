@@ -32,7 +32,6 @@ class LiveViewController: CategoryViewController {
 class MyLiveViewController: StandardVideoCollectionViewController<LiveRoom> {
     override func setupCollectionView() {
         super.setupCollectionView()
-        collectionVC.styleOverride = .sideBar
         collectionVC.pageSize = 10
         reloadInterval = 15 * 60
     }
@@ -62,7 +61,6 @@ class AreaLiveViewController: StandardVideoCollectionViewController<AreaLiveRoom
 
     override func setupCollectionView() {
         super.setupCollectionView()
-        collectionVC.styleOverride = .sideBar
         collectionVC.pageSize = 10
         reloadInterval = 15 * 60
     }
